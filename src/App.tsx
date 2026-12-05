@@ -227,6 +227,120 @@ export default function App() {
     return actions.updateOrderStatus(orderId, st, note);
   };
 
+  const handleDeleteOrder = async (orderId: string) => {
+    if (isSupabaseConfigured && supabaseRepo.isAvailable() && activeWorkspace?.id) {
+      const result = await supabaseRepo.deleteOrder(orderId, activeWorkspace.id);
+      if (result.success) await hydrateFromCloud(activeWorkspace.id);
+      return result;
+    }
+    return actions.deleteOrder(orderId);
+  };
+
+  const handleAddProduct = async (prod: any) => {
+    if (isSupabaseConfigured && supabaseRepo.isAvailable() && activeWorkspace?.id) {
+      const result = await supabaseRepo.createProduct({
+        ...prod,
+        business_id: activeWorkspace.id,
+        title: prod.title || prod.name || 'Product',
+        name: prod.name || prod.title || 'Product'
+      });
+      if (result.success) await hydrateFromCloud(activeWorkspace.id);
+      return result;
+    }
+    return actions.addProduct(prod);
+  };
+
+  const handleUpdateProduct = async (id: string, updates: any) => {
+    if (isSupabaseConfigured && supabaseRepo.isAvailable() && activeWorkspace?.id) {
+      const result = await supabaseRepo.updateProduct(id, activeWorkspace.id, updates);
+      if (result.success) await hydrateFromCloud(activeWorkspace.id);
+      return result;
+    }
+    return actions.updateProduct(id, updates);
+  };
+
+  const handleDeleteProduct = async (id: string) => {
+    if (isSupabaseConfigured && supabaseRepo.isAvailable() && activeWorkspace?.id) {
+      const result = await supabaseRepo.deleteProduct(id, activeWorkspace.id);
+      if (result.success) await hydrateFromCloud(activeWorkspace.id);
+      return result;
+    }
+    return actions.deleteProduct(id);
+  };
+
+  const handleAdjustStock = async (prodId: string, _varId: any, change: number, type?: string, notes?: string) => {
+    if (isSupabaseConfigured && supabaseRepo.isAvailable() && activeWorkspace?.id) {
+      const result = await supabaseRepo.adjustStock({
+        business_id: activeWorkspace.id,
+        product_id: prodId,
+        quantity_change: change,
+        reason: type || 'manual_adjustment',
+        note: notes
+      });
+      if (result.success) await hydrateFromCloud(activeWorkspace.id);
+      return result;
+    }
+    return actions.adjustStock(prodId, change, type || 'manual_adjustment', notes);
+  };
+
+  const handleAddCustomer = async (c: any) => {
+    if (isSupabaseConfigured && supabaseRepo.isAvailable() && activeWorkspace?.id) {
+      const result = await supabaseRepo.createCustomer({
+        ...c,
+        business_id: activeWorkspace.id,
+        name: c.name || c.full_name || 'Customer'
+      });
+      if (result.success) await hydrateFromCloud(activeWorkspace.id);
+      return result;
+    }
+    return actions.addCustomer(c);
+  };
+
+  const handleUpdateCustomer = async (id: string, updates: any) => {
+    if (isSupabaseConfigured && supabaseRepo.isAvailable() && activeWorkspace?.id) {
+      const result = await supabaseRepo.updateCustomer(id, activeWorkspace.id, updates);
+      if (result.success) await hydrateFromCloud(activeWorkspace.id);
+      return result;
+    }
+    return actions.updateCustomer(id, updates);
+  };
+
+  const handleDeleteCustomer = async (id: string) => {
+    if (isSupabaseConfigured && supabaseRepo.isAvailable() && activeWorkspace?.id) {
+      const result = await supabaseRepo.deleteCustomer(id, activeWorkspace.id);
+      if (result.success) await hydrateFromCloud(activeWorkspace.id);
+      return result;
+    }
+    return actions.deleteCustomer(id);
+  };
+
+  const handleAddExpense = async (e: any) => {
+    if (isSupabaseConfigured && supabaseRepo.isAvailable() && activeWorkspace?.id) {
+      const result = await supabaseRepo.createExpense({ ...e, business_id: activeWorkspace.id });
+      if (result.success) await hydrateFromCloud(activeWorkspace.id);
+      return result;
+    }
+    return actions.addExpense(e);
+  };
+
+  const handleUpdateExpense = async (id: string, updates: any) => {
+    if (isSupabaseConfigured && supabaseRepo.isAvailable() && activeWorkspace?.id) {
+      const result = await supabaseRepo.updateExpense(id, activeWorkspace.id, updates);
+      if (result.success) await hydrateFromCloud(activeWorkspace.id);
+      return result;
+    }
+    return actions.updateExpense(id, updates);
+  };
+
+  const handleDeleteExpense = async (id: string) => {
+    if (isSupabaseConfigured && supabaseRepo.isAvailable() && activeWorkspace?.id) {
+      const result = await supabaseRepo.deleteExpense(id, activeWorkspace.id);
+      if (result.success) await hydrateFromCloud(activeWorkspace.id);
+      return result;
+    }
+    return actions.deleteExpense(id);
+  };
+
   if (viewMode === 'app' && isSupabaseConfigured && !isAuthenticated) {
     return (
       <>
@@ -353,7 +467,7 @@ export default function App() {
             if (can(role, 'orders:update_status')) void handleUpdateOrderStatus(orderId, st, note);
           }}
           onDeleteOrder={(orderId) => {
-            if (can(role, 'orders:delete')) actions.deleteOrder(orderId);
+            if (can(role, 'orders:delete')) void handleDeleteOrder(orderId);
           }}
           onBookCourier={(orderId, provider) => {
             if (can(role, 'couriers:book'))
@@ -369,17 +483,16 @@ export default function App() {
           workspace={activeWorkspace}
           whiteLabel={whiteLabel}
           onAddProduct={(prod) => {
-            if (can(role, 'inventory:create')) actions.addProduct(prod);
+            if (can(role, 'inventory:create')) void handleAddProduct(prod);
           }}
           onUpdateProduct={(id, updates) => {
-            if (can(role, 'inventory:edit')) actions.updateProduct(id, updates);
+            if (can(role, 'inventory:edit')) void handleUpdateProduct(id, updates);
           }}
           onDeleteProduct={(id) => {
-            if (can(role, 'inventory:delete')) actions.deleteProduct(id);
+            if (can(role, 'inventory:delete')) void handleDeleteProduct(id);
           }}
           onAdjustStock={(prodId, _varId, change, type, notes) => {
-            if (can(role, 'inventory:adjust_stock'))
-              actions.adjustStock(prodId, change, type || 'manual_adjustment', notes);
+            if (can(role, 'inventory:adjust_stock')) void handleAdjustStock(prodId, _varId, change, type, notes);
           }}
         />
       )}
@@ -391,13 +504,13 @@ export default function App() {
           workspace={activeWorkspace}
           whiteLabel={whiteLabel}
           onAddCustomer={(c) => {
-            if (can(role, 'customers:create')) actions.addCustomer(c);
+            if (can(role, 'customers:create')) void handleAddCustomer(c);
           }}
           onUpdateCustomer={(id, updates) => {
-            if (can(role, 'customers:edit')) actions.updateCustomer(id, updates);
+            if (can(role, 'customers:edit')) void handleUpdateCustomer(id, updates);
           }}
           onDeleteCustomer={(id) => {
-            if (can(role, 'customers:delete')) actions.deleteCustomer(id);
+            if (can(role, 'customers:delete')) void handleDeleteCustomer(id);
           }}
           onSelectOrder={(ord) => {
             setSelectedOrder(ord);
@@ -480,13 +593,13 @@ export default function App() {
           workspace={activeWorkspace}
           whiteLabel={whiteLabel}
           onAddExpense={(e) => {
-            if (can(role, 'expenses:manage')) actions.addExpense(e);
+            if (can(role, 'expenses:manage')) void handleAddExpense(e);
           }}
           onUpdateExpense={(id, updates) => {
-            if (can(role, 'expenses:manage')) actions.updateExpense(id, updates);
+            if (can(role, 'expenses:manage')) void handleUpdateExpense(id, updates);
           }}
           onDeleteExpense={(id) => {
-            if (can(role, 'expenses:manage')) actions.deleteExpense(id);
+            if (can(role, 'expenses:manage')) void handleDeleteExpense(id);
           }}
         />
       )}
@@ -500,83 +613,78 @@ export default function App() {
           whiteLabel={whiteLabel}
           orders={orders}
           customers={customers}
-          products={products}
           onUpdateWorkspace={(id, updates) => {
-            if (can(role, 'settings:workspace')) actions.updateWorkspace(id, updates);
+            if (can(role, 'workspace:edit')) actions.updateWorkspace(id, updates);
           }}
           onUpdateWhiteLabel={(updates) => {
-            if (can(role, 'settings:whitelabel')) actions.updateWhiteLabel(updates);
+            if (can(role, 'workspace:edit')) actions.updateWhiteLabel(updates);
           }}
-          onSwitchWorkspace={async (id) => {
-            actions.setActiveWorkspace(id);
-            await hydrateFromCloud(id);
+          onInviteMember={(email, memberRole) => {
+            if (can(role, 'members:invite')) actions.inviteMember(email, memberRole);
           }}
-          onResetDemoData={() => {
-            if (can(role, 'workspace:reset_demo') && !isSupabaseConfigured) actions.resetToDemoData();
+          onRemoveMember={(id) => {
+            if (can(role, 'members:remove')) actions.removeMember(id);
           }}
-          onOpenOnboarding={() => {
-            if (can(role, 'workspace:create')) setIsOnboardingOpen(true);
+          onUpdateMemberRole={(id, memberRole) => {
+            if (can(role, 'members:edit_role')) actions.updateMemberRole(id, memberRole);
           }}
         />
       )}
 
-      {currentTab === 'handover' && canAccessTab(role, 'handover') && <HandoverView />}
+      {currentTab === 'handover' && canAccessTab(role, 'handover') && (
+        <HandoverView workspace={activeWorkspace} whiteLabel={whiteLabel} orders={orders} products={products} />
+      )}
 
       <NewOrderModal
-        isOpen={isNewOrderModalOpen && can(role, 'orders:create')}
+        isOpen={isNewOrderModalOpen}
         onClose={() => setIsNewOrderModalOpen(false)}
         products={products}
         customers={customers}
         workspace={activeWorkspace}
         whiteLabel={whiteLabel}
-        onSubmit={async (orderData) => handleCreateOrder(orderData)}
-      />
-
-      <InvoiceModal
-        order={selectedInvoiceOrder}
-        workspace={activeWorkspace}
-        whiteLabel={whiteLabel}
-        isOpen={Boolean(selectedInvoiceOrder)}
-        onClose={() => setSelectedInvoiceOrder(null)}
-      />
-
-      <AuthModal
-        isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
-        whiteLabel={whiteLabel}
-        onAuthenticate={async (user) => {
-          actions.setCurrentUser(user);
-          setCurrentTab(defaultTabForRole(user.role));
-          await hydrateFromCloud();
+        onSubmit={async (orderData) => {
+          const result = await handleCreateOrder(orderData);
+          if (result.success) setIsNewOrderModalOpen(false);
+          return result;
         }}
       />
 
+      {selectedInvoiceOrder && (
+        <InvoiceModal
+          order={selectedInvoiceOrder}
+          workspace={activeWorkspace}
+          whiteLabel={whiteLabel}
+          onClose={() => setSelectedInvoiceOrder(null)}
+        />
+      )}
+
       <OnboardingWizard
-        isOpen={isOnboardingOpen && can(role, 'workspace:create')}
+        isOpen={isOnboardingOpen}
         onClose={() => setIsOnboardingOpen(false)}
+        whiteLabel={whiteLabel}
         onComplete={async (ws, initialProd) => {
           if (isSupabaseConfigured && supabaseRepo.isAvailable()) {
-            const created = await supabaseRepo.createWorkspace({
+            const result = await supabaseRepo.createWorkspace({
               name: ws.name,
               slug: ws.slug || ws.name.toLowerCase().replace(/\s+/g, '-'),
               country: ws.country,
-              currency: ws.currency || ws.currency_code,
+              currency: ws.currency_code || ws.currency,
               currency_symbol: ws.currency_symbol,
               timezone: ws.timezone,
               email: ws.email,
               phone: ws.phone,
-              address: ws.address || ws.address_line1,
-              city: ws.city
+              address: ws.address,
+              city: ws.city,
+              category: ws.category,
+              owner_name: currentUser?.full_name
             });
-            if (created.success) {
-              await hydrateFromCloud(created.data.business.id);
+            if (result.success) {
+              await hydrateFromCloud(result.data.business?.id);
               if (initialProd && can(role, 'inventory:create')) {
-                await supabaseRepo.createProduct({
-                  ...(initialProd as any),
-                  business_id: created.data.business.id,
+                await handleAddProduct({
+                  ...initialProd,
                   title: (initialProd as any).title || (initialProd as any).name || 'Product'
                 });
-                await hydrateFromCloud(created.data.business.id);
               }
             }
           } else {
