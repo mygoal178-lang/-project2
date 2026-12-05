@@ -197,11 +197,18 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
 
   const blurb = (channel: string) => {
     switch (channel) {
-      case 'shopify': return 'Shopify Admin API — live test & order sync. Vaultn      case 'woocommerce': return 'WooCommerce REST — live test & order sync.';
-      case 'amazon': return 'Amazon SP-API — LWA + AWS SigV4 order sync.';
-      case 'ebay': return 'eBay Sell Fulfillment API — OAuth user token.';
-      case 'etsy': return 'Etsy Open API v3 — OAuth token + shop_id + app key.';
-      default: return '';
+      case 'shopify':
+        return 'Shopify Admin API — live test & order sync.';
+      case 'woocommerce':
+        return 'WooCommerce REST — live test & order sync.';
+      case 'amazon':
+        return 'Amazon SP-API — LWA + AWS SigV4 order sync.';
+      case 'ebay':
+        return 'eBay Sell Fulfillment API — OAuth user token.';
+      case 'etsy':
+        return 'Etsy Open API v3 — OAuth token + shop_id + app key.';
+      default:
+        return '';
     }
   };
 
