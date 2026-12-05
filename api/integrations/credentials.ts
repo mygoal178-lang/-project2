@@ -14,6 +14,7 @@ import {
   rateLimit,
   assertSafeHttpsUrl
 } from '../_lib/security';
+import { checkRateLimit, applyRateLimitHeaders, clientIpFromRequest } from '../_lib/rateLimit';
 import { encryptCredentials, maskSecret, isVaultConfigured } from '../_lib/credentials';
 
 type Body = {
@@ -46,9 +47,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method not allowed' });
 
   try {
-    const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown');
-    if (!rateLimit(`creds:${ip}`, 15, 60_000)) {
-      return res.status(429).json({ ok: false, error: 'Rate limit exceeded' });
+    const ip = clientIpFromRequest(req);
+    const rl = await checkRateLimit(`creds:${ip}`, 15, 60_000);
+    applyRateLimitHeaders(res, rl);
+    if (!rl.allowed) {
+      return res.status(429).json({ ok: false, error: 'Rate limit exceeded', backend: rl.backend });
     }
 
     const raw = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
@@ -100,7 +103,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(200).json({ ok: true, disconnected: true, channel });
     }
 
-    // Validate store URL when provided
     let storeUrl: string | null = body.store_url || null;
     if (storeUrl) {
       const safe = await assertSafeHttpsUrl(
@@ -150,7 +152,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     if (error) return res.status(400).json({ ok: false, error: error.message });
 
-    // Never include credentials_encrypted or plaintext secrets in response
     return res.status(200).json({ ok: true, integration: data });
   } catch (e: any) {
     const status = e?.status || 500;
