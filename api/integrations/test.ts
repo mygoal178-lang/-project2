@@ -5,6 +5,7 @@ import {
   requireUser,
   rateLimit
 } from '../_lib/security';
+import { checkRateLimit, applyRateLimitHeaders, clientIpFromRequest } from '../_lib/rateLimit';
 import { requireIntegrationManager } from '../_lib/rbacServer';
 
 type Body = {
@@ -21,9 +22,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return res.status(405).json({ ok: false, error: 'Method not allowed' });
 
   try {
-    const ip = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown');
-    if (!rateLimit(`test:${ip}`, 20, 60_000)) {
-      return res.status(429).json({ ok: false, error: 'Rate limit exceeded' });
+    const ip = clientIpFromRequest(req);
+    const rl = await checkRateLimit(`test:${ip}`, 20, 60_000);
+    applyRateLimitHeaders(res, rl);
+    if (!rl.allowed) {
+      return res.status(429).json({ ok: false, error: 'Rate limit exceeded', backend: rl.backend });
     }
 
     const raw = typeof req.body === 'string' ? req.body : JSON.stringify(req.body || {});
@@ -34,7 +37,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!body.business_id) return res.status(400).json({ ok: false, error: 'business_id required' });
     if (!body.channel) return res.status(400).json({ ok: false, error: 'channel required' });
 
-    // Server-side RBAC: manager or higher
     await requireIntegrationManager(accessToken, body.business_id);
 
     if (!body.store_url) return res.status(400).json({ ok: false, error: 'store_url required' });
@@ -78,10 +80,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(400).json({ ok: false, error: 'api_key and api_secret required' });
       }
       const base = `${safeUrl.origin}/wp-json/wc/v3/system_status`;
+      const auth = Buffer.from(`${body.api_key}:${body.api_secret}`).toString('base64');
       const controller = new AbortController();
       const t = setTimeout(() => controller.abort(), 12_000);
       try {
-        const auth = Buffer.from(`${body.api_key}:${body.api_secret}`).toString('base64');
         const r = await fetch(base, {
           headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' },
           signal: controller.signal,
@@ -96,21 +98,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
     }
 
-    if (channel === 'amazon' || channel === 'ebay' || channel === 'etsy') {
-      return res.status(400).json({
-        ok: false,
-        connected: false,
-        error: `Channel "${channel}" is not fully supported in this build`
-      });
-    }
-
     return res.status(400).json({
       ok: false,
       connected: false,
-      error: `Connection test for channel "${channel}" is not fully supported in this build`
+      error: `Channel '${channel}' is not supported for live credential test (Shopify/WooCommerce only)`
     });
   } catch (e: any) {
     const status = e?.status || 500;
-    return res.status(status).json({ ok: false, error: e?.message || 'Test failed' });
+    return res.status(status).json({ ok: false, error: e?.message || 'test_failed' });
   }
 }
