@@ -16,7 +16,6 @@ export interface ChannelCredentials {
   store_url?: string;
   api_key?: string;
   api_secret?: string;
-  /** Amazon LWA */
   client_id?: string;
   client_secret?: string;
   refresh_token?: string;
@@ -24,6 +23,9 @@ export interface ChannelCredentials {
   region?: 'na' | 'eu' | 'fe';
   business_id?: string;
   name?: string;
+  aws_access_key_id?: string;
+  aws_secret_access_key?: string;
+  shop_id?: string;
 }
 
 export interface NormalizedChannelOrder {
@@ -63,6 +65,7 @@ export interface TestConnectionResult {
   connected?: boolean;
   meta?: Record<string, unknown>;
   status?: number;
+  shop_name?: string;
 }
 
 export interface SyncOrdersResult {
@@ -99,21 +102,6 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
 export async function testChannelConnection(
   creds: ChannelCredentials & { business_id?: string }
 ): Promise<TestConnectionResult> {
-  if (creds.channel === 'ebay' || creds.channel === 'etsy') {
-    return {
-      ok: false,
-      connected: false,
-      message: `${creds.channel} production connector is not enabled yet. Use Shopify or WooCommerce.`
-    };
-  }
-  if (creds.channel === 'amazon') {
-    return {
-      ok: false,
-      connected: false,
-      message:
-        'Amazon SP-API order retrieval is only partially supported. Full SigV4 order sync is not complete in this build.'
-    };
-  }
   return postJson<TestConnectionResult>('/api/integrations/test', {
     ...creds,
     business_id: creds.business_id
@@ -123,41 +111,19 @@ export async function testChannelConnection(
 export async function syncChannelOrders(
   creds: ChannelCredentials & { business_id?: string; created_after?: string; limit?: number }
 ): Promise<SyncOrdersResult> {
-  if (creds.channel === 'ebay' || creds.channel === 'etsy') {
-    return {
-      ok: false,
-      count: 0,
-      orders: [],
-      message: `${creds.channel} production sync is not enabled yet.`
-    };
-  }
-  if (creds.channel === 'amazon') {
-    return {
-      ok: false,
-      count: 0,
-      orders: [],
-      message: 'Amazon SP-API full order sync is not complete in this build.'
-    };
-  }
   return postJson<SyncOrdersResult>('/api/integrations/sync', creds);
 }
 
-/**
- * Save credentials to the server-side encrypted vault.
- * Does NOT store secrets in localStorage when Supabase is configured.
- */
 export async function saveChannelCredentialsSecure(
   creds: ChannelCredentials & { business_id: string }
 ): Promise<{ ok: boolean; integration?: any; error?: string }> {
   if (!isSupabaseConfigured) {
-    // Demo only: ephemeral sessionStorage (tab-scoped), never localStorage
     try {
       sessionStorage.setItem(
         `orderflow_demo_creds_${creds.channel}`,
         JSON.stringify({
           channel: creds.channel,
           store_url: creds.store_url
-          // intentionally omit secrets even in demo session storage when possible
         })
       );
     } catch {
@@ -200,7 +166,7 @@ export async function disconnectChannelCredentials(
   }
 }
 
-/** @deprecated Do not store secrets in localStorage. Kept as no-op clearer. */
+/** @deprecated */
 export function saveChannelCredentials(_integrationId: string, _creds: ChannelCredentials): void {
   if (typeof console !== 'undefined') {
     console.warn(
@@ -210,13 +176,11 @@ export function saveChannelCredentials(_integrationId: string, _creds: ChannelCr
 }
 
 export function loadChannelCredentials(_integrationId: string): ChannelCredentials | null {
-  // Secrets are never readable from the client in production.
   return null;
 }
 
 export function clearChannelCredentials(integrationId: string): void {
   try {
-    // Clean any legacy localStorage keys from older builds
     const CREDS_KEY = 'orderflow_channel_creds_v1';
     const raw = localStorage.getItem(CREDS_KEY);
     if (raw) {
@@ -229,7 +193,6 @@ export function clearChannelCredentials(integrationId: string): void {
   }
 }
 
-/** One-time purge of legacy plaintext credential localStorage */
 export function purgeLegacyCredentialStorage(): void {
   try {
     localStorage.removeItem('orderflow_channel_creds_v1');
