@@ -64,19 +64,25 @@ export async function assertSafeHttpsUrl(raw: string): Promise<URL> {
   if (u.protocol !== 'https:') {
     throw Object.assign(new Error('Only HTTPS URLs are allowed'), { status: 400 });
   }
+  if (u.username || u.password) {
+    throw Object.assign(new Error('URLs with credentials are not allowed'), { status: 400 });
+  }
   if (isBlockedHostname(u.hostname)) {
-    throw Object.assign(new Error('Blocked hostname'), { status: 400 });
+    throw Object.assign(new Error('Host is not allowed'), { status: 400 });
+  }
+  if (net.isIP(u.hostname) && isPrivateIp(u.hostname)) {
+    throw Object.assign(new Error('Private IP is not allowed'), { status: 400 });
   }
   try {
     const results = await dns.lookup(u.hostname, { all: true });
     for (const r of results) {
       if (isPrivateIp(r.address)) {
-        throw Object.assign(new Error('Private IP resolved'), { status: 400 });
+        throw Object.assign(new Error('Host resolves to a private address'), { status: 400 });
       }
     }
   } catch (e: any) {
     if (e?.status === 400) throw e;
-    throw Object.assign(new Error('DNS lookup failed'), { status: 400 });
+    throw Object.assign(new Error('Unable to resolve host safely'), { status: 400 });
   }
   return u;
 }
