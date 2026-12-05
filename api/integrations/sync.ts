@@ -2,17 +2,8 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { assertSafeHttpsUrl, requireUser, rateLimit } from '../_lib/security';
 import { checkRateLimit, applyRateLimitHeaders, clientIpFromRequest } from '../_lib/rateLimit';
 import { requireIntegrationManager } from '../_lib/rbacServer';
-
-function isBlockedHostname(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/\.$/, '');
-  if (!h) return true;
-  if (h === 'localhost' || h.endsWith('.localhost')) return true;
-  if (h === 'metadata.google.internal' || h === '169.254.169.254') return true;
-  if (h.endsWith('.internal') || h.endsWith('.local')) return true;
-  if (/^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[0-1])\./.test(h)) return true;
-  if (h === '127.0.0.1' || h === '0.0.0.0' || h === '::1') return true;
-  return false;
-}
+import { createClient } from '@supabase/supabase-js';
+import { decryptCredentials, isVaultConfigured } from '../_lib/credentials';
 
 type Channel = 'shopify' | 'woocommerce' | 'amazon';
 
@@ -59,6 +50,43 @@ export interface NormalizedOrder {
   }>;
   created_at: string;
   raw?: unknown;
+}
+
+function serviceClient() {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+  if (!url || !key) {
+    throw Object.assign(new Error('Server database not configured'), { status: 503 });
+  }
+  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
+/** Load decrypted credentials from ecommerce_integrations vault for this business+channel */
+async function loadVaultCreds(businessId: string, channel: string): Promise<Partial<SyncBody> | null> {
+  if (!isVaultConfigured()) return null;
+  const db = serviceClient();
+  const { data, error } = await db
+    .from('ecommerce_integrations')
+    .select('store_url, credentials_encrypted, is_connected')
+    .eq('business_id', businessId)
+    .eq('channel', channel)
+    .maybeSingle();
+  if (error || !data?.credentials_encrypted || !data.is_connected) return null;
+  try {
+    const plain = JSON.parse(decryptCredentials(data.credentials_encrypted));
+    return {
+      store_url: plain.store_url || data.store_url || undefined,
+      api_key: plain.api_key || undefined,
+      api_secret: plain.api_secret || undefined,
+      client_id: plain.client_id || undefined,
+      client_secret: plain.client_secret || undefined,
+      refresh_token: plain.refresh_token || undefined,
+      marketplace_id: plain.marketplace_id || undefined,
+      region: plain.region || undefined
+    };
+  } catch {
+    return null;
+  }
 }
 
 function cors(req: VercelRequest, res: VercelResponse) {
@@ -312,31 +340,54 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     await requireIntegrationManager(accessToken, body.business_id);
 
     const channel = body.channel;
+    if (!channel) {
+      return res.status(400).json({ ok: false, message: 'channel required' });
+    }
+
+    // Prefer client-supplied secrets; otherwise load from encrypted vault
+    const vault = await loadVaultCreds(body.business_id, channel);
+    const merged: SyncBody = {
+      ...body,
+      store_url: body.store_url || vault?.store_url,
+      api_key: body.api_key || vault?.api_key,
+      api_secret: body.api_secret || vault?.api_secret,
+      client_id: body.client_id || vault?.client_id,
+      client_secret: body.client_secret || vault?.client_secret,
+      refresh_token: body.refresh_token || vault?.refresh_token,
+      marketplace_id: body.marketplace_id || vault?.marketplace_id,
+      region: body.region || vault?.region
+    };
 
     if (channel === 'shopify') {
-      if (!body.store_url || !body.api_key) {
-        return res.status(400).json({ ok: false, message: 'store_url and api_key required' });
+      if (!merged.store_url || !merged.api_key) {
+        return res.status(400).json({
+          ok: false,
+          message: 'store_url and api_key required (connect channel first to store credentials)'
+        });
       }
       await assertSafeHttpsUrl(
-        body.store_url.startsWith('http') ? body.store_url : `https://${body.store_url}`
+        merged.store_url.startsWith('http') ? merged.store_url : `https://${merged.store_url}`
       );
-      const orders = await syncShopify(body);
+      const orders = await syncShopify(merged);
       return res.status(200).json({ ok: true, count: orders.length, orders });
     }
 
     if (channel === 'woocommerce') {
-      if (!body.store_url || !body.api_key || !body.api_secret) {
-        return res.status(400).json({ ok: false, message: 'store_url, api_key, api_secret required' });
+      if (!merged.store_url || !merged.api_key || !merged.api_secret) {
+        return res.status(400).json({
+          ok: false,
+          message: 'store_url, api_key, api_secret required (connect channel first to store credentials)'
+        });
       }
       await assertSafeHttpsUrl(
-        body.store_url.startsWith('http') ? body.store_url : `https://${body.store_url}`
+        merged.store_url.startsWith('http') ? merged.store_url : `https://${merged.store_url}`
       );
-      const orders = await syncWooCommerce(body);
+      const orders = await syncWooCommerce(merged);
       return res.status(200).json({ ok: true, count: orders.length, orders });
     }
 
     if (channel === 'amazon') {
-      const result = await syncAmazon(body);
+      const result = await syncAmazon(merged);
       return res.status(200).json({
         ok: result.orders.length > 0,
         count: result.orders.length,
