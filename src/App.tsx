@@ -197,8 +197,7 @@ export default function App() {
         discount,
         delivery_charge: delivery,
         tax_amount: tax,
-        total_amount: total,
-        total_cost: items.reduce((s: number, it: any) => s + (it.unit_cost || 0) * it.quantity, 0),
+        total_amount: total,\n        total_cost: items.reduce((s: number, it: any) => s + (it.unit_cost || 0) * it.quantity, 0),
         shipping_city: orderData.shippingCity,
         shipping_country_code: orderData.shippingCountryCode,
         shipping_address_json: orderData.shippingAddress || orderData.address,
@@ -613,30 +612,30 @@ export default function App() {
           whiteLabel={whiteLabel}
           orders={orders}
           customers={customers}
+          products={products}
           onUpdateWorkspace={(id, updates) => {
-            if (can(role, 'workspace:edit')) actions.updateWorkspace(id, updates);
+            if (can(role, 'settings:workspace')) actions.updateWorkspace(id, updates);
           }}
           onUpdateWhiteLabel={(updates) => {
-            if (can(role, 'workspace:edit')) actions.updateWhiteLabel(updates);
+            if (can(role, 'settings:whitelabel')) actions.updateWhiteLabel(updates);
           }}
-          onInviteMember={(email, memberRole) => {
-            if (can(role, 'members:invite')) actions.inviteMember(email, memberRole);
+          onSwitchWorkspace={async (id) => {
+            actions.setActiveWorkspace(id);
+            await hydrateFromCloud(id);
           }}
-          onRemoveMember={(id) => {
-            if (can(role, 'members:remove')) actions.removeMember(id);
+          onResetDemoData={() => {
+            if (can(role, 'workspace:reset_demo') && !isSupabaseConfigured) actions.resetToDemoData();
           }}
-          onUpdateMemberRole={(id, memberRole) => {
-            if (can(role, 'members:edit_role')) actions.updateMemberRole(id, memberRole);
+          onOpenOnboarding={() => {
+            if (can(role, 'workspace:create')) setIsOnboardingOpen(true);
           }}
         />
       )}
 
-      {currentTab === 'handover' && canAccessTab(role, 'handover') && (
-        <HandoverView workspace={activeWorkspace} whiteLabel={whiteLabel} orders={orders} products={products} />
-      )}
+      {currentTab === 'handover' && canAccessTab(role, 'handover') && <HandoverView />}
 
       <NewOrderModal
-        isOpen={isNewOrderModalOpen}
+        isOpen={isNewOrderModalOpen && can(role, 'orders:create')}
         onClose={() => setIsNewOrderModalOpen(false)}
         products={products}
         customers={customers}
@@ -649,33 +648,31 @@ export default function App() {
         }}
       />
 
-      {selectedInvoiceOrder && (
-        <InvoiceModal
-          order={selectedInvoiceOrder}
-          workspace={activeWorkspace}
-          whiteLabel={whiteLabel}
-          onClose={() => setSelectedInvoiceOrder(null)}
-        />
-      )}
+      <InvoiceModal
+        order={selectedInvoiceOrder}
+        workspace={activeWorkspace}
+        whiteLabel={whiteLabel}
+        isOpen={Boolean(selectedInvoiceOrder)}
+        onClose={() => setSelectedInvoiceOrder(null)}
+      />
 
       <OnboardingWizard
-        isOpen={isOnboardingOpen}
+        isOpen={isOnboardingOpen && can(role, 'workspace:create')}
         onClose={() => setIsOnboardingOpen(false)}
-        whiteLabel={whiteLabel}
         onComplete={async (ws, initialProd) => {
           if (isSupabaseConfigured && supabaseRepo.isAvailable()) {
             const result = await supabaseRepo.createWorkspace({
               name: ws.name,
-              slug: ws.slug || ws.name.toLowerCase().replace(/\s+/g, '-'),
+              slug: (ws as any).slug || ws.name.toLowerCase().replace(/\s+/g, '-'),
               country: ws.country,
-              currency: ws.currency_code || ws.currency,
-              currency_symbol: ws.currency_symbol,
-              timezone: ws.timezone,
-              email: ws.email,
-              phone: ws.phone,
-              address: ws.address,
-              city: ws.city,
-              category: ws.category,
+              currency: (ws as any).currency_code || (ws as any).currency,
+              currency_symbol: (ws as any).currency_symbol,
+              timezone: (ws as any).timezone,
+              email: (ws as any).email,
+              phone: (ws as any).phone,
+              address: (ws as any).address_line1 || (ws as any).address,
+              city: (ws as any).city,
+              category: (ws as any).category,
               owner_name: currentUser?.full_name
             });
             if (result.success) {
@@ -691,6 +688,7 @@ export default function App() {
             actions.createWorkspace(ws);
             if (initialProd && can(role, 'inventory:create')) actions.addProduct(initialProd);
           }
+          setIsOnboardingOpen(false);
         }}
       />
     </AppLayout>
