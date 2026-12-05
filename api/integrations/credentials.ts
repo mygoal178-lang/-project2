@@ -11,7 +11,6 @@ import {
   applyCors,
   requireUser,
   requireBusinessMember,
-  rateLimit,
   assertSafeHttpsUrl
 } from '../_lib/security';
 import { checkRateLimit, applyRateLimitHeaders, clientIpFromRequest } from '../_lib/rateLimit';
@@ -29,8 +28,13 @@ type Body = {
   refresh_token?: string;
   marketplace_id?: string;
   region?: string;
+  aws_access_key_id?: string;
+  aws_secret_access_key?: string;
+  shop_id?: string;
   action?: 'save' | 'disconnect';
 };
+
+const ENABLED = ['shopify', 'woocommerce', 'amazon', 'ebay', 'etsy'];
 
 function serviceClient() {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '';
@@ -73,11 +77,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     await requireBusinessMember(accessToken, body.business_id);
 
     const channel = String(body.channel).toLowerCase();
-    if (!['shopify', 'woocommerce', 'amazon'].includes(channel)) {
-      return res.status(400).json({
-        ok: false,
-        error: `Channel "${channel}" credential vault is not enabled (ebay/etsy unfinished)`
-      });
+    if (!ENABLED.includes(channel)) {
+      return res.status(400).json({ ok: false, error: `Channel "${channel}" is not supported` });
     }
 
     const action = body.action || 'save';
@@ -104,7 +105,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     let storeUrl: string | null = body.store_url || null;
-    if (storeUrl) {
+    if (storeUrl && (channel === 'shopify' || channel === 'woocommerce')) {
       const safe = await assertSafeHttpsUrl(
         storeUrl.startsWith('http') ? storeUrl : `https://${storeUrl}`
       );
@@ -119,7 +120,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       refresh_token: body.refresh_token || null,
       marketplace_id: body.marketplace_id || null,
       region: body.region || null,
-      store_url: storeUrl
+      store_url: storeUrl,
+      aws_access_key_id: body.aws_access_key_id || null,
+      aws_secret_access_key: body.aws_secret_access_key || null,
+      shop_id: body.shop_id || body.marketplace_id || null
     });
 
     const encrypted = encryptCredentials(secretBlob);
