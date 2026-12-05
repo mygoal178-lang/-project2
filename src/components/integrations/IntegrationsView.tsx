@@ -1,23 +1,29 @@
 import React, { useState } from 'react';
 import { ECommerceIntegration, BusinessWorkspace, WhiteLabelConfig } from '../../types';
 import {
-  RefreshCw,
+  ShoppingBag,
   CheckCircle2,
+  XCircle,
+  RefreshCw,
+  Link2,
+  Unlink,
+  ExternalLink,
   AlertCircle,
-  Settings2,
-  X,
-  ShieldCheck
+  Loader2,
+  Store,
+  Key,
+  Globe
 } from 'lucide-react';
 import { useI18n } from '../../services/i18n';
 import {
   testChannelConnection,
   syncChannelOrders,
-  saveChannelCredentials,
-  loadChannelCredentials,
-  clearChannelCredentials,
+  saveChannelCredentialsSecure,
+  disconnectChannelCredentials,
   type ChannelCredentials,
   type NormalizedChannelOrder
 } from '../../services/channelIntegrations';
+import { isSupabaseConfigured } from '../../lib/supabase';
 
 interface IntegrationsViewProps {
   integrations: ECommerceIntegration[];
@@ -28,6 +34,42 @@ interface IntegrationsViewProps {
   /** Optional: import normalized channel orders into the app store */
   onImportOrders?: (integrationId: string, orders: NormalizedChannelOrder[]) => number;
 }
+
+const CHANNEL_META: Record<
+  string,
+  { label: string; color: string; docs: string; fields: string[] }
+> = {
+  shopify: {
+    label: 'Shopify',
+    color: 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400',
+    docs: 'https://shopify.dev/docs/api/admin-rest',
+    fields: ['store_url', 'api_key']
+  },
+  woocommerce: {
+    label: 'WooCommerce',
+    color: 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400',
+    docs: 'https://woocommerce.github.io/woocommerce-rest-api-docs/',
+    fields: ['store_url', 'api_key', 'api_secret']
+  },
+  amazon: {
+    label: 'Amazon',
+    color: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',
+    docs: 'https://developer-docs.amazon.com/sp-api/',
+    fields: ['client_id', 'client_secret', 'refresh_token', 'region']
+  },
+  ebay: {
+    label: 'eBay',
+    color: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
+    docs: 'https://developer.ebay.com/',
+    fields: []
+  },
+  etsy: {
+    label: 'Etsy',
+    color: 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400',
+    docs: 'https://developers.etsy.com/',
+    fields: []
+  }
+};
 
 export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
   integrations,
@@ -43,49 +85,20 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
   const [syncResult, setSyncResult] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [editingInteg, setEditingInteg] = useState<ECommerceIntegration | null>(null);
-
   const [storeUrl, setStoreUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [apiSecret, setApiSecret] = useState('');
   const [refreshToken, setRefreshToken] = useState('');
   const [region, setRegion] = useState<'na' | 'eu' | 'fe'>('na');
 
-  const channelLogos: Record<string, { badge: string; color: string; desc: string }> = {
-    shopify: {
-      badge: 'Shopify',
-      color: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
-      desc: 'Live Admin API: orders + shop verification via your access token.'
-    },
-    woocommerce: {
-      badge: 'WooCommerce',
-      color: 'bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300 border-purple-200 dark:border-purple-800',
-      desc: 'Live REST API: orders via consumer key + secret.'
-    },
-    amazon: {
-      badge: 'Amazon SP-API',
-      color: 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border-amber-200 dark:border-amber-800',
-      desc: 'LWA credential check + SP-API Orders (SigV4 required for full import).'
-    },
-    ebay: {
-      badge: 'eBay',
-      color: 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border-blue-200 dark:border-blue-800',
-      desc: 'Coming soon — production connector not enabled yet.'
-    },
-    etsy: {
-      badge: 'Etsy',
-      color: 'bg-orange-50 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300 border-orange-200 dark:border-orange-800',
-      desc: 'Coming soon — production connector not enabled yet.'
-    }
-  };
-
   const openConnect = (integ: ECommerceIntegration) => {
     setErrorMsg(null);
-    const saved = loadChannelCredentials(integ.id);
-    setStoreUrl(saved?.store_url || integ.store_url || '');
-    setApiKey(saved?.api_key || '');
-    setApiSecret(saved?.api_secret || saved?.client_secret || '');
-    setRefreshToken(saved?.refresh_token || '');
-    setRegion((saved?.region as any) || 'na');
+    // Secrets are never readable from the client in production.
+    setStoreUrl(integ.store_url || '');
+    setApiKey('');
+    setApiSecret('');
+    setRefreshToken('');
+    setRegion('na');
     setEditingInteg(integ);
   };
 
@@ -102,7 +115,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
       };
     }
     return {
-      channel: integ.channel,
+      channel: integ.channel as any,
       store_url: storeUrl,
       api_key: apiKey,
       api_secret: apiSecret || undefined
@@ -115,13 +128,26 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
     setConnecting(true);
     setErrorMsg(null);
     try {
-      const creds = buildCreds(editingInteg);
-      const result = await testChannelConnection(creds);
-      if (!result.ok) {
-        setErrorMsg(result.message || 'Connection failed');
+      const businessId = workspace?.id;
+      if (!businessId) {
+        setErrorMsg('No active workspace selected');
         return;
       }
-      saveChannelCredentials(editingInteg.id, creds);
+      const creds = { ...buildCreds(editingInteg), business_id: businessId, name: editingInteg.name };
+      // Live credential test (Shopify/WooCommerce only)
+      const result = await testChannelConnection(creds);
+      if (!result.ok && result.connected === false) {
+        setErrorMsg(result.message || result.error || 'Connection failed');
+        return;
+      }
+      // Persist to encrypted server vault when Supabase is configured
+      const saved = await saveChannelCredentialsSecure(
+        creds as ChannelCredentials & { business_id: string }
+      );
+      if (!saved.ok) {
+        setErrorMsg(saved.error || 'Failed to save credentials securely');
+        return;
+      }
       onToggleConnection(editingInteg.id, true);
       setSyncResult(result.message || `Connected to ${editingInteg.name}`);
       setEditingInteg(null);
@@ -138,12 +164,22 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
     setSyncResult(null);
     setErrorMsg(null);
     try {
-      const saved = loadChannelCredentials(integ.id);
-      if (!saved) {
-        setErrorMsg('No saved credentials. Disconnect and connect again.');
+      const businessId = workspace?.id;
+      if (!businessId) {
+        setErrorMsg('No active workspace selected');
         return;
       }
-      const result = await syncChannelOrders({ ...saved, limit: 50 });
+      if (!integ.is_connected) {
+        setErrorMsg('Connect this channel first, then sync.');
+        return;
+      }
+      // Production: server loads encrypted vault credentials by business_id + channel.
+      const result = await syncChannelOrders({
+        channel: integ.channel as any,
+        business_id: businessId,
+        store_url: integ.store_url || undefined,
+        limit: 50
+      });
       if (!result.ok && result.message) {
         setErrorMsg(result.message);
         return;
@@ -152,7 +188,6 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
       if (onImportOrders && result.orders?.length) {
         imported = onImportOrders(integ.id, result.orders);
       } else {
-        // Fall back to legacy mock counter if parent has no importer
         onSyncOrders(integ.id);
       }
       const note = result.note ? ` ${result.note}` : '';
@@ -165,118 +200,139 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
     }
   };
 
-  const handleDisconnect = (integ: ECommerceIntegration) => {
-    clearChannelCredentials(integ.id);
+  const handleDisconnect = async (integ: ECommerceIntegration) => {
+    const businessId = workspace?.id;
+    if (businessId) {
+      await disconnectChannelCredentials(businessId, integ.channel as any);
+    }
     onToggleConnection(integ.id, false);
   };
 
+  const supported = (channel: string) => ['shopify', 'woocommerce'].includes(channel);
+  const partial = (channel: string) => channel === 'amazon';
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-slate-200 dark:border-slate-800">
+      <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
-            {t('nav_integrations', 'Channel Integrations')}
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <Store className="w-7 h-7 text-indigo-600" />
+            Channel Integrations
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Production connectors: Shopify & WooCommerce order APIs; Amazon LWA / SP-API
-          </p>
-          <p className="text-[11px] text-slate-400 mt-1">
-            Workspace: {workspace.name} · See docs/CHANNEL_INTEGRATIONS.md for API keys
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+            Connect Shopify or WooCommerce for live order sync. Credentials are encrypted server-side.
+            {isSupabaseConfigured ? '' : ' (Demo mode — vault requires Supabase + CREDENTIALS_ENCRYPTION_KEY.)'}
           </p>
         </div>
-
-        {syncResult && (
-          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold rounded-lg border border-emerald-200 dark:border-emerald-800 max-w-md">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span className="line-clamp-3">{syncResult}</span>
-          </div>
-        )}
-        {errorMsg && !editingInteg && (
-          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 text-xs font-semibold rounded-lg border border-rose-200 dark:border-rose-800 max-w-md">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span className="line-clamp-3">{errorMsg}</span>
-          </div>
-        )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+      {syncResult && (
+        <div className="flex items-center gap-2 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300 text-sm">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{syncResult}</span>
+        </div>
+      )}
+      {errorMsg && (
+        <div className="flex items-center gap-2 p-3 rounded-xl bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300 text-sm">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {integrations.map((integ) => {
-          const meta = channelLogos[integ.channel] || {
-            badge: integ.channel.toUpperCase(),
-            color: 'bg-slate-100 text-slate-800',
-            desc: 'Multi-channel connector.'
+          const meta = CHANNEL_META[integ.channel] || {
+            label: integ.channel,
+            color: 'bg-slate-100 text-slate-700',
+            docs: '#',
+            fields: []
           };
+          const canLive = supported(integ.channel);
+          const isPartial = partial(integ.channel);
 
           return (
             <div
               key={integ.id}
-              className="p-5 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col justify-between"
+              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex flex-col"
             >
-              <div>
-                <div className="flex items-center justify-between mb-3">
-                  <span className={`px-2.5 py-1 text-xs font-bold rounded-lg border ${meta.color}`}>
-                    {meta.badge}
+              <div className="flex items-start justify-between mb-3">
+                <div>
+                  <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${meta.color}`}>
+                    {meta.label}
                   </span>
-                  {integ.is_connected ? (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Connected
-                    </span>
-                  ) : (
-                    <span className="text-[11px] font-semibold text-slate-400">Not Connected</span>
-                  )}
+                  <h3 className="font-bold text-slate-900 dark:text-white mt-2">{integ.name}</h3>
                 </div>
-
-                <h3 className="font-bold text-sm text-slate-900 dark:text-white mb-1">{integ.name}</h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed mb-4">{meta.desc}</p>
-
-                {integ.is_connected && (
-                  <div className="p-3 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-200/80 dark:border-slate-700/60 text-[11px] text-slate-600 dark:text-slate-300 space-y-1 mb-4">
-                    {integ.store_url && (
-                      <div className="truncate font-mono">
-                        Store: <span className="text-slate-800 dark:text-slate-200">{integ.store_url}</span>
-                      </div>
-                    )}
-                    <div className="flex justify-between">
-                      <span>Orders synced (counter):</span>
-                      <span className="font-mono font-bold">{integ.orders_synced_count}</span>
-                    </div>
-                    {integ.last_sync_at && (
-                      <div className="text-[10px] text-slate-400">
-                        Last sync: {new Date(integ.last_sync_at).toLocaleString()}
-                      </div>
-                    )}
-                  </div>
+                {integ.is_connected ? (
+                  <CheckCircle2 className="w-5 h-5 text-emerald-500" />
+                ) : (
+                  <XCircle className="w-5 h-5 text-slate-300" />
                 )}
               </div>
 
-              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2">
+              <p className="text-xs text-slate-500 dark:text-slate-400 mb-3 flex-1">
+                {canLive &&
+                  'Live test + order sync via Admin API / REST. Tokens stored in encrypted vault.'}
+                {isPartial &&
+                  'Amazon LWA token check only — full SP-API order import needs AWS SigV4 (not in this build).'}
+                {!canLive &&
+                  !isPartial &&
+                  'Production connector not enabled yet. Use Shopify or WooCommerce.'}
+              </p>
+
+              {integ.store_url && (
+                <p className="text-xs text-slate-400 truncate mb-2 flex items-center gap-1">
+                  <Globe className="w-3 h-3" /> {integ.store_url}
+                </p>
+              )}
+
+              <div className="text-xs text-slate-400 mb-3">
+                Orders synced: <span className="font-semibold text-slate-600 dark:text-slate-300">{integ.orders_synced_count || 0}</span>
+                {integ.last_sync_at && (
+                  <span className="ml-2">· Last: {new Date(integ.last_sync_at).toLocaleString()}</span>
+                )}
+              </div>
+
+              <div className="flex gap-2 mt-auto">
                 {integ.is_connected ? (
                   <>
                     <button
-                      disabled={syncingId === integ.id}
+                      disabled={!canLive || syncingId === integ.id}
                       onClick={() => handleSync(integ)}
                       className="flex-1 py-1.5 px-3 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <RefreshCw className={`w-3.5 h-3.5 ${syncingId === integ.id ? 'animate-spin' : ''}`} />
-                      <span>{syncingId === integ.id ? 'Syncing…' : 'Sync Orders'}</span>
+                      {syncingId === integ.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      )}
+                      Sync orders
                     </button>
                     <button
                       onClick={() => handleDisconnect(integ)}
-                      className="py-1.5 px-3 text-xs font-medium text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer"
+                      className="py-1.5 px-3 text-xs font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 rounded-lg cursor-pointer"
                     >
-                      Disconnect
+                      <Unlink className="w-3.5 h-3.5" />
                     </button>
                   </>
                 ) : (
                   <button
+                    disabled={!canLive && !isPartial}
                     onClick={() => openConnect(integ)}
-                    disabled={integ.channel === 'ebay' || integ.channel === 'etsy'}
-                    className="w-full py-2 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 rounded-lg flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="flex-1 py-1.5 px-3 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 rounded-lg flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    <Settings2 className="w-3.5 h-3.5" />
-                    Connect Store API
+                    <Link2 className="w-3.5 h-3.5" />
+                    Connect
                   </button>
                 )}
+                <a
+                  href={meta.docs}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="py-1.5 px-2 text-slate-400 hover:text-indigo-600"
+                  title="API docs"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
               </div>
             </div>
           );
@@ -284,28 +340,18 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
       </div>
 
       {editingInteg && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="relative w-full max-w-md bg-white dark:bg-slate-900 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs my-6">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                Connect {editingInteg.name}
-              </h2>
-              <button onClick={() => setEditingInteg(null)} className="cursor-pointer text-slate-400 hover:text-slate-600">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-3 bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60 rounded-lg text-indigo-900 dark:text-indigo-200 text-[11px] flex items-start gap-2">
-              <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-indigo-600" />
-              <div>
-                Credentials are sent to <strong>/api/integrations/test</strong> on your Vercel backend to verify the live API.
-                Use a private Admin token / REST key — never commit secrets to git.
-              </div>
-            </div>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-xl max-w-md w-full p-6 border border-slate-200 dark:border-slate-800">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-1">
+              Connect {CHANNEL_META[editingInteg.channel]?.label || editingInteg.channel}
+            </h2>
+            <p className="text-xs text-slate-500 mb-4">
+              Credentials are sent only to your backend and encrypted at rest. They are never stored in the browser.
+            </p>
 
             {errorMsg && (
-              <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-lg text-rose-700 flex gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
+              <div className="flex items-center gap-2 p-2 mb-3 rounded-lg bg-red-50 text-red-700 text-xs">
+                <AlertCircle className="w-3.5 h-3.5" />
                 <span>{errorMsg}</span>
               </div>
             )}
@@ -313,60 +359,49 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
             <form onSubmit={handleConnect} className="space-y-3">
               {editingInteg.channel !== 'amazon' && (
                 <div>
-                  <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                    {editingInteg.channel === 'shopify' ? 'Store domain *' : 'Store URL *'}
+                  <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1 text-sm">
+                    Store URL
                   </label>
                   <input
-                    type="text"
                     required
                     value={storeUrl}
                     onChange={(e) => setStoreUrl(e.target.value)}
                     placeholder={
                       editingInteg.channel === 'shopify'
-                        ? 'my-store.myshopify.com'
-                        : 'https://mystore.com'
+                        ? 'your-store.myshopify.com'
+                        : 'https://yourstore.com'
                     }
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-[11px]"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
                   />
                 </div>
               )}
 
               <div>
-                <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                  {editingInteg.channel === 'shopify'
-                    ? 'Admin API access token *'
-                    : editingInteg.channel === 'woocommerce'
-                    ? 'Consumer key *'
-                    : 'LWA Client ID *'}
+                <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1 text-sm">
+                  {editingInteg.channel === 'amazon' ? 'LWA Client ID' : 'API key / access token'}
                 </label>
                 <input
-                  type="password"
                   required
+                  type="password"
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
-                  placeholder={
-                    editingInteg.channel === 'shopify'
-                      ? 'shpat_…'
-                      : editingInteg.channel === 'woocommerce'
-                      ? 'ck_…'
-                      : 'amzn1.application-oa2-client.…'
-                  }
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-[11px]"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                  autoComplete="off"
                 />
               </div>
 
               {(editingInteg.channel === 'woocommerce' || editingInteg.channel === 'amazon') && (
                 <div>
-                  <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                    {editingInteg.channel === 'woocommerce' ? 'Consumer secret *' : 'LWA Client secret *'}
+                  <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1 text-sm">
+                    {editingInteg.channel === 'amazon' ? 'LWA Client Secret' : 'API secret'}
                   </label>
                   <input
-                    type="password"
                     required
+                    type="password"
                     value={apiSecret}
                     onChange={(e) => setApiSecret(e.target.value)}
-                    placeholder={editingInteg.channel === 'woocommerce' ? 'cs_…' : 'Client secret'}
-                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-[11px]"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                    autoComplete="off"
                   />
                 </div>
               )}
@@ -374,47 +409,50 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
               {editingInteg.channel === 'amazon' && (
                 <>
                   <div>
-                    <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">
-                      Refresh token *
+                    <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1 text-sm">
+                      Refresh token
                     </label>
                     <input
-                      type="password"
                       required
+                      type="password"
                       value={refreshToken}
                       onChange={(e) => setRefreshToken(e.target.value)}
-                      placeholder="Atzr|…"
-                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-[11px]"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                      autoComplete="off"
                     />
                   </div>
                   <div>
-                    <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1">Region</label>
+                    <label className="font-semibold text-slate-700 dark:text-slate-300 block mb-1 text-sm">
+                      Region
+                    </label>
                     <select
                       value={region}
                       onChange={(e) => setRegion(e.target.value as any)}
-                      className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px]"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
                     >
-                      <option value="na">North America (na)</option>
-                      <option value="eu">Europe (eu)</option>
-                      <option value="fe">Far East (fe)</option>
+                      <option value="na">North America</option>
+                      <option value="eu">Europe</option>
+                      <option value="fe">Far East</option>
                     </select>
                   </div>
                 </>
               )}
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <div className="flex gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setEditingInteg(null)}
-                  className="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                  className="flex-1 py-2 text-sm font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={connecting}
-                  className="px-5 py-2 font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg shadow-xs cursor-pointer"
+                  className="flex-1 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  {connecting ? 'Testing…' : 'Authorize & Connect'}
+                  {connecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Key className="w-4 h-4" />}
+                  {connecting ? 'Testing…' : 'Test & save'}
                 </button>
               </div>
             </form>
@@ -424,3 +462,5 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
     </div>
   );
 };
+
+export default IntegrationsView;
