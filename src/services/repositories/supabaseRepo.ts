@@ -17,6 +17,113 @@ function client() {
   return supabase;
 }
 
+/** Map UI product shape to products table columns (title, sku, purchase_price, ...). */
+function sanitizeProductRow(row: Record<string, unknown>): Record<string, unknown> {
+  const title = String(row.title || row.name || '').trim();
+  const sku =
+    String(row.sku || '').trim() ||
+    `SKU-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  const out: Record<string, unknown> = {
+    business_id: row.business_id,
+    title,
+    sku,
+    barcode: row.barcode ?? null,
+    category: row.category || 'General',
+    description: row.description ?? null,
+    purchase_price: Number(row.purchase_price ?? row.cost_price ?? 0) || 0,
+    selling_price: Number(row.selling_price ?? row.price ?? 0) || 0,
+    stock: Math.max(0, Math.floor(Number(row.stock) || 0)),
+    min_stock_alert: Math.max(0, Math.floor(Number(row.min_stock_alert) || 5)),
+    status: row.status || 'active',
+    image_url: row.image_url ?? row.imageUrl ?? null
+  };
+  if (row.id) out.id = row.id;
+  return out;
+}
+
+function sanitizeProductUpdates(updates: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (updates.title !== undefined || updates.name !== undefined) {
+    out.title = String(updates.title || updates.name || '').trim();
+  }
+  if (updates.sku !== undefined) out.sku = String(updates.sku).trim();
+  if (updates.barcode !== undefined) out.barcode = updates.barcode;
+  if (updates.category !== undefined) out.category = updates.category;
+  if (updates.description !== undefined) out.description = updates.description;
+  if (updates.purchase_price !== undefined || updates.cost_price !== undefined) {
+    out.purchase_price = Number(updates.purchase_price ?? updates.cost_price) || 0;
+  }
+  if (updates.selling_price !== undefined || updates.price !== undefined) {
+    out.selling_price = Number(updates.selling_price ?? updates.price) || 0;
+  }
+  if (updates.stock !== undefined) out.stock = Math.max(0, Math.floor(Number(updates.stock) || 0));
+  if (updates.min_stock_alert !== undefined) {
+    out.min_stock_alert = Math.max(0, Math.floor(Number(updates.min_stock_alert) || 5));
+  }
+  if (updates.status !== undefined) out.status = updates.status;
+  if (updates.image_url !== undefined || updates.imageUrl !== undefined) {
+    out.image_url = updates.image_url ?? updates.imageUrl;
+  }
+  out.updated_at = new Date().toISOString();
+  return out;
+}
+
+/** Customers table requires name, phone, address. */
+function sanitizeCustomerRow(row: Record<string, unknown>): Record<string, unknown> {
+  return {
+    business_id: row.business_id,
+    name: String(row.name || row.full_name || 'Customer').trim(),
+    phone: String(row.phone || row.customer_phone || 'n/a').trim() || 'n/a',
+    email: row.email || null,
+    address: String(row.address || row.shipping_address || row.city || 'N/A').trim() || 'N/A',
+    city: String(row.city || 'Unknown').trim() || 'Unknown',
+    category: row.category || 'new',
+    notes: row.notes ?? null
+  };
+}
+
+function sanitizeCustomerUpdates(updates: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (updates.name !== undefined || updates.full_name !== undefined) {
+    out.name = String(updates.name || updates.full_name || '').trim();
+  }
+  if (updates.phone !== undefined) out.phone = String(updates.phone || 'n/a').trim() || 'n/a';
+  if (updates.email !== undefined) out.email = updates.email;
+  if (updates.address !== undefined) out.address = String(updates.address || 'N/A').trim() || 'N/A';
+  if (updates.city !== undefined) out.city = String(updates.city || 'Unknown').trim() || 'Unknown';
+  if (updates.category !== undefined) out.category = updates.category;
+  if (updates.notes !== undefined) out.notes = updates.notes;
+  return out;
+}
+
+/** Expenses table requires title, category, amount. */
+function sanitizeExpenseRow(row: Record<string, unknown>): Record<string, unknown> {
+  return {
+    business_id: row.business_id,
+    title: String(row.title || row.name || 'Expense').trim() || 'Expense',
+    category: String(row.category || 'General').trim() || 'General',
+    amount: Number(row.amount) || 0,
+    payment_method: row.payment_method || 'cash',
+    date: row.date || new Date().toISOString().slice(0, 10),
+    notes: row.notes ?? null,
+    receipt_url: row.receipt_url ?? null
+  };
+}
+
+function sanitizeExpenseUpdates(updates: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (updates.title !== undefined || updates.name !== undefined) {
+    out.title = String(updates.title || updates.name || 'Expense').trim() || 'Expense';
+  }
+  if (updates.category !== undefined) out.category = String(updates.category || 'General').trim() || 'General';
+  if (updates.amount !== undefined) out.amount = Number(updates.amount) || 0;
+  if (updates.payment_method !== undefined) out.payment_method = updates.payment_method;
+  if (updates.date !== undefined) out.date = updates.date;
+  if (updates.notes !== undefined) out.notes = updates.notes;
+  if (updates.receipt_url !== undefined) out.receipt_url = updates.receipt_url;
+  return out;
+}
+
 export const supabaseRepo = {
   isAvailable: () => isSupabaseConfigured && Boolean(supabase),
 
@@ -147,10 +254,11 @@ export const supabaseRepo = {
 
   async createProduct(row: Record<string, unknown>): Promise<RepoResult<any>> {
     try {
-      if (!row.business_id || !row.title) {
+      const clean = sanitizeProductRow(row);
+      if (!clean.business_id || !clean.title) {
         return { success: false, error: 'business_id and title are required' };
       }
-      const { data, error } = await client().from('products').insert(row).select().single();
+      const { data, error } = await client().from('products').insert(clean).select().single();
       if (error) return { success: false, error: error.message };
       return { success: true, data };
     } catch (e: any) {
@@ -160,9 +268,10 @@ export const supabaseRepo = {
 
   async updateProduct(id: string, businessId: string, updates: Record<string, unknown>): Promise<RepoResult<any>> {
     try {
+      const clean = sanitizeProductUpdates(updates);
       const { data, error } = await client()
         .from('products')
-        .update({ ...updates, updated_at: new Date().toISOString() })
+        .update(clean)
         .eq('id', id)
         .eq('business_id', businessId)
         .select()
@@ -200,10 +309,11 @@ export const supabaseRepo = {
 
   async createCustomer(row: Record<string, unknown>): Promise<RepoResult<any>> {
     try {
-      if (!row.business_id || !row.name) {
+      const clean = sanitizeCustomerRow(row);
+      if (!clean.business_id || !clean.name) {
         return { success: false, error: 'business_id and name are required' };
       }
-      const { data, error } = await client().from('customers').insert(row).select().single();
+      const { data, error } = await client().from('customers').insert(clean).select().single();
       if (error) return { success: false, error: error.message };
       return { success: true, data };
     } catch (e: any) {
@@ -213,9 +323,10 @@ export const supabaseRepo = {
 
   async updateCustomer(id: string, businessId: string, updates: Record<string, unknown>): Promise<RepoResult<any>> {
     try {
+      const clean = sanitizeCustomerUpdates(updates);
       const { data, error } = await client()
         .from('customers')
-        .update({ ...updates, updated_at: new Date().toISOString() })
+        .update(clean)
         .eq('id', id)
         .eq('business_id', businessId)
         .select()
@@ -443,10 +554,11 @@ export const supabaseRepo = {
 
   async createExpense(row: Record<string, unknown>): Promise<RepoResult<any>> {
     try {
-      if (!row.business_id || row.amount === undefined) {
+      const clean = sanitizeExpenseRow(row);
+      if (!clean.business_id || clean.amount === undefined) {
         return { success: false, error: 'business_id and amount are required' };
       }
-      const { data, error } = await client().from('expenses').insert(row).select().single();
+      const { data, error } = await client().from('expenses').insert(clean).select().single();
       if (error) return { success: false, error: error.message };
       return { success: true, data };
     } catch (e: any) {
@@ -456,9 +568,10 @@ export const supabaseRepo = {
 
   async updateExpense(id: string, businessId: string, updates: Record<string, unknown>): Promise<RepoResult<any>> {
     try {
+      const clean = sanitizeExpenseUpdates(updates);
       const { data, error } = await client()
         .from('expenses')
-        .update({ ...updates, updated_at: new Date().toISOString() })
+        .update(clean)
         .eq('id', id)
         .eq('business_id', businessId)
         .select()
