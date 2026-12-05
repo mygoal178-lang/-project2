@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { assertSafeHttpsUrl, requireUser, rateLimit } from '../_lib/security';
+import { checkRateLimit, applyRateLimitHeaders, clientIpFromRequest } from '../_lib/rateLimit';
 import { requireIntegrationManager } from '../_lib/rbacServer';
 
 function isBlockedHostname(hostname: string): boolean {
@@ -201,7 +202,6 @@ async function syncWooCommerce(body: SyncBody): Promise<NormalizedOrder[]> {
     return (Array.isArray(data) ? data : []).map((o: any): NormalizedOrder => {
       const ship = o.shipping || {};
       const bill = o.billing || {};
-      // Prefer line-item sum for subtotal; do not derive solely as total - tax
       const items = (o.line_items || []).map((li: any) => ({
         product_title: li.name,
         sku: li.sku,
@@ -297,9 +297,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return res.status(405).json({ ok: false, message: 'POST only' });
 
   try {
-    const ip = String(req.headers['x-forwarded-for'] || 'unknown');
-    if (!rateLimit(`sync:${ip}`, 15, 60_000)) {
-      return res.status(429).json({ ok: false, message: 'Rate limit exceeded' });
+    const ip = clientIpFromRequest(req);
+    const rl = await checkRateLimit(`sync:${ip}`, 15, 60_000);
+    applyRateLimitHeaders(res, rl);
+    if (!rl.allowed) {
+      return res.status(429).json({ ok: false, message: 'Rate limit exceeded', backend: rl.backend });
     }
 
     const { accessToken } = await requireUser(req);
@@ -307,7 +309,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!body.business_id) {
       return res.status(400).json({ ok: false, message: 'business_id required' });
     }
-    // Server-side RBAC: manager or higher required to sync channels
     await requireIntegrationManager(accessToken, body.business_id);
 
     const channel = body.channel;
