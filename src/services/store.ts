@@ -633,15 +633,23 @@ export const OrderFlowStore = {
     saveState({ ...currentState, expenses: currentState.expenses.filter((e: any) => e.id !== id) });
   },
 
-  addCourier(c: any) {
+  updateCourierConfig(id: string, updates: any) {
     saveState({
       ...currentState,
-      couriers: [{ ...c, id: uid('cour'), business_id: currentState.activeBusinessId }, ...currentState.couriers]
+      couriers: currentState.couriers.map((c: any) => (c.id === id ? { ...c, ...updates } : c))
     });
   },
 
-  createShipment(s: any) {
-    saveState({ ...currentState, shipments: [{ ...s, id: uid('ship'), business_id: currentState.activeBusinessId }, ...currentState.shipments] });
+  createShipment(payload: any) {
+    const s = {
+      id: uid('ship'),
+      business_id: currentState.activeBusinessId,
+      ...payload,
+      status: 'booked',
+      created_at: new Date().toISOString()
+    };
+    saveState({ ...currentState, shipments: [s, ...currentState.shipments] });
+    return s;
   },
 
   updateShipmentStatus(id: string, status: string) {
@@ -660,14 +668,31 @@ export const OrderFlowStore = {
     });
   },
 
-  syncChannelOrders(id: string) {
+  syncChannelOrders(id: string, count?: number) {
+    const n = typeof count === 'number' ? count : 0;
     saveState({
       ...currentState,
       integrations: currentState.integrations.map((i) =>
-        i.id === id ? { ...i, orders_synced_count: (i.orders_synced_count || 0) + 1, last_sync_at: new Date().toISOString() } : i
+        i.id === id
+          ? { ...i, orders_synced_count: (i.orders_synced_count || 0) + n, last_sync_at: new Date().toISOString() }
+          : i
       )
     });
-    return 1;
+    return n;
+  },
+
+  markNotificationAsRead(id: string) {
+    saveState({
+      ...currentState,
+      notifications: currentState.notifications.map((n) => (n.id === id ? { ...n, is_read: true } : n))
+    });
+  },
+
+  markAllNotificationsAsRead() {
+    saveState({
+      ...currentState,
+      notifications: currentState.notifications.map((n) => ({ ...n, is_read: true }))
+    });
   },
 
   updateWhiteLabel(updates: Partial<WhiteLabelConfig>) {
