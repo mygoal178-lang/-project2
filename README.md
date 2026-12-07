@@ -1,86 +1,65 @@
-# ORDERFLOW — Premium E-commerce Order Management SaaS
+# OrderFlow — Multi-tenant E-commerce Order Management SaaS
 
-> **Commercial Resale Edition · Target Valuation: $3,000 USD**  
-> Turnkey Multi-Tenant SaaS Asset designed for Social Sellers, Online Retailers, and E-commerce Agencies.
+React 19 · TypeScript · Vite · Supabase/PostgreSQL · Vercel serverless API routes
 
----
+## Features
+- Multi-tenant workspaces with RBAC (owner / admin / manager / staff)
+- Orders with atomic stock deduction and restore on cancel/return
+- Inventory, customers, expenses, analytics, invoices
+- Channel integrations: **Shopify**, **WooCommerce**, **Amazon** (SP-API optional), **eBay**, **Etsy**
+- Server-side encrypted credential vault; secrets never returned to the browser
+- Rate-limited integration APIs (Upstash Redis in production)
 
-## 🚀 Product Overview
-
-**OrderFlow** is a production-grade, commercially transferable B2B SaaS platform architected to solve the operational chaos of social commerce and emerging market retail operations (specifically tailored for Bangladesh with Cash-on-Delivery, BDT currency, and local couriers, with full international multi-currency configurability).
-
-### Key Modules:
-1. **Order Pipeline & Dispatch Management:** 8 distinct status stages (`Pending`, `Confirmed`, `Processing`, `Ready to Ship`, `Shipped`, `Delivered`, `Cancelled`, `Returned`) with visual timeline tracking.
-2. **Transactional Inventory Safeguards:** Prevents overselling. Automatically deducts warehouse stock on order creation, and **atomically restores stock** when parcels are cancelled or returned.
-3. **Bangladeshi & Global Couriers:** Modular adapter framework supporting **Pathao Courier**, **Steadfast Courier**, **RedX**, and **Paperfly Go** with graceful manual mode fallback.
-4. **Customer Relationship Management (CRM):** Customer lifetime value, order frequency, VIP classification, and delivery address book.
-5. **Strict Double-Entry Profit & Loss (P&L):** Distinguishes between gross booked sales, uncollected in-transit COD, and true realized cash, deducting COGS and recorded expenses.
-6. **One-Click Tax & VAT Invoices:** Professional printable PDF invoices with shop logo, BIN/VAT number, line items, and merchant terms.
-7. **Expense Ledger:** Categorizes marketing ad spend, packaging costs, warehouse rent, and salaries to accurately compute net profit.
-8. **Multi-Tenant Workspaces & RBAC:** Complete data isolation across separate stores, with configurable roles (`Owner`, `Admin`, `Manager`, `Staff`).
-9. **White-Label Control Center:** Rebrand the entire platform (app name, colors, logos, currency, invoice notes) in seconds.
-10. **SaaS Subscription Tiering:** Built-in plan limits (`Free`, `Starter` at $9/mo, `Pro` at $19/mo) and monthly order quota meters.
-
----
-
-## 🛠️ Technology Stack
-
-- **Frontend:** React 19, TypeScript (Strict), Vite 8, Tailwind CSS v4, Lucide Icons, Recharts
-- **Backend / Database:** PostgreSQL via Supabase with Row Level Security (RLS)
-- **Persistence Engine:** Dual-mode architecture (Direct Supabase client queries when credentials provided + Reactive in-memory / LocalStorage state store for instant preview and demo mode)
-- **Hosting / Serverless:** Vercel (Edge-ready) / Node.js Express
-
----
-
-## 📦 Getting Started & Local Development
-
-### 1. Install Dependencies
+## Quick start (demo / offline)
 ```bash
 npm install
-```
-
-### 2. Configure Environment Variables
-Copy `.env.example` to `.env`:
-```bash
-cp .env.example .env
-```
-Populate your Supabase credentials (optional for demo mode):
-```env
-VITE_SUPABASE_URL="https://your-project.supabase.co"
-VITE_SUPABASE_ANON_KEY="your-anon-key"
-```
-
-### 3. Run Development Server
-```bash
 npm run dev
 ```
-Open [http://localhost:3000](http://localhost:3000) to view OrderFlow.
+Open http://localhost:3000 — works without Supabase using local demo data.
 
----
+## Production setup
 
-## 🗄️ Database Setup & SQL Migrations
+### 1. Environment
+Copy `.env.example` → `.env` (local) and set the same names in Vercel.
 
-OrderFlow includes complete PostgreSQL migrations located in `/supabase/migrations/`:
-- `20250101000000_orderflow_schema.sql`: Complete DDL for 19 tables, indexes, custom ENUM types, and Row Level Security (RLS) policies.
-- `20250101000001_seed_data.sql`: Ready-to-use seed data for instant testing.
+**Client (public):**
+- `VITE_SUPABASE_URL`
+- `VITE_SUPABASE_ANON_KEY`
 
-To apply:
-1. Open your Supabase Dashboard.
-2. Navigate to **SQL Editor**.
-3. Paste and run `20250101000000_orderflow_schema.sql`.
+**Server-only (never use `VITE_` prefix):**
+- `SUPABASE_URL`
+- `SUPABASE_SERVICE_ROLE_KEY`
+- `CREDENTIALS_ENCRYPTION_KEY` (≥ 32 chars)
+- `ALLOWED_ORIGINS` (comma-separated app origins)
+- `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`
+- Optional: `AMAZON_AWS_ACCESS_KEY_ID` / `AMAZON_AWS_SECRET_ACCESS_KEY`
 
----
+### 2. Database migrations
+In Supabase → SQL Editor, run every file in `supabase/migrations/` **in filename order**.
+Key RPCs: `create_workspace_with_owner`, `create_order_with_stock`, `transition_order_status`, `adjust_product_stock`, `restore_order_stock`.
 
-## 🌐 Vercel Production Deployment
+### 3. Deploy (Vercel)
+- Framework: Vite · Build: `npm run build` · Output: `dist`
+- API routes under `/api` deploy as serverless functions
+- Set all server env vars above
 
-1. Push this repository to GitHub.
-2. Connect your repo in [Vercel](https://vercel.com).
-3. Framework: **Vite**, Build Command: `npm run build`, Output Directory: `dist`.
-4. Add environment variables `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
-5. Deploy! OrderFlow will be live with automatic global CDN and SSL.
+### 4. First owner
+Register via the app → create workspace (RPC assigns owner membership).
 
----
+## Scripts
+```bash
+npm run typecheck   # tsc --noEmit
+npm run lint        # same as typecheck
+npm test            # vitest unit tests
+npm run build
+npm run test:e2e    # Playwright (requires install)
+```
 
-## 📄 License & Commercial Acquisition
+## Security notes
+- RLS isolates data by `is_business_member(business_id)`
+- Integration connect/sync/credential save require **manager+**
+- SSRF protections on store URLs (HTTPS, private IP/DNS checks)
+- See `docs/KNOWN_LIMITATIONS.md` and `docs/SECURITY_AUDIT.md`
 
-This repository is prepared for commercial resale and asset transfer. Upon acquisition, the buyer receives 100% full, unencumbered rights to the source code, branding assets, database schemas, and documentation.
+## License
+Prepared for commercial transfer of source. Third-party npm packages remain under their own licenses (MIT/Apache typically). Do not claim exclusive ownership of upstream dependencies.
