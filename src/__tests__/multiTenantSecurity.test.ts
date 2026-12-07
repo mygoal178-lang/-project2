@@ -94,7 +94,6 @@ describe('Multi-tenant isolation (store)', () => {
 describe('Privilege escalation guards (client policy)', () => {
   it('role switch is a demo-only concern; staff is default in authSession', async () => {
     const { isDemoMode, isDemoExplicitlyEnabled } = await import('../lib/authSession');
-    // When Supabase is not configured, demo helpers may apply
     expect(typeof isDemoMode()).toBe('boolean');
     expect(typeof isDemoExplicitlyEnabled()).toBe('boolean');
   });
@@ -105,31 +104,23 @@ describe('Privilege escalation guards (client policy)', () => {
     expect(can('staff', 'integrations:manage')).toBe(false);
   });
 
-  it('unsupported marketplaces are disabled at client helper boundary', async () => {
+  it('channel helpers refuse network calls without business_id (offline-safe)', async () => {
     const { testChannelConnection, syncChannelOrders } = await import('../services/channelIntegrations');
-    const ebay = await testChannelConnection({ channel: 'ebay' });
-    const etsy = await testChannelConnection({ channel: 'etsy' });
-    const amazon = await testChannelConnection({ channel: 'amazon' });
-    expect(ebay.ok).toBe(false);
-    expect(etsy.ok).toBe(false);
-    expect(amazon.ok).toBe(false);
+    for (const channel of ['shopify', 'woocommerce', 'amazon', 'ebay', 'etsy'] as const) {
+      const test = await testChannelConnection({ channel });
+      expect(test.ok).toBe(false);
+      expect(test.message || '').toMatch(/business_id/i);
 
-    const ebaySync = await syncChannelOrders({ channel: 'ebay' });
-    const etsySync = await syncChannelOrders({ channel: 'etsy' });
-    const amazonSync = await syncChannelOrders({ channel: 'amazon' });
-    expect(ebaySync.ok).toBe(false);
-    expect(etsySync.ok).toBe(false);
-    expect(amazonSync.ok).toBe(false);
-    expect(ebaySync.count).toBe(0);
-    expect(etsySync.count).toBe(0);
-    expect(amazonSync.count).toBe(0);
+      const sync = await syncChannelOrders({ channel });
+      expect(sync.ok).toBe(false);
+      expect(sync.count).toBe(0);
+      expect(sync.message || '').toMatch(/business_id/i);
+    }
   });
 });
 
 describe('RLS policy contract (documented expectations)', () => {
   it('documents that client cannot insert owner membership without admin path', () => {
-    // Server migration 20250108000000 removes self-owner insert.
-    // This test locks the intended contract for reviewers.
     const contract = {
       businessesInsert: 'denied for clients — RPC only',
       membersInsert: 'owner/admin invite only',

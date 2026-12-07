@@ -76,6 +76,14 @@ export interface SyncOrdersResult {
   note?: string;
 }
 
+const ENABLED_CHANNELS: IntegrationChannel[] = [
+  'shopify',
+  'woocommerce',
+  'amazon',
+  'ebay',
+  'etsy'
+];
+
 async function authHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (supabase) {
@@ -92,16 +100,36 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
     headers: await authHeaders(),
     body: JSON.stringify(body)
   });
-  const data = await res.json().catch(() => ({}));
+  const data = await res.json().catch(() => ({} as any));
   if (!res.ok) {
-    throw new Error(data.error || data.message || `Request failed (${res.status})`);
+    throw new Error((data as any).error || (data as any).message || `Request failed (${res.status})`);
   }
   return data as T;
+}
+
+function missingBusinessIdResult(): TestConnectionResult {
+  return {
+    ok: false,
+    connected: false,
+    message: 'business_id required — open Integrations inside an active workspace'
+  };
 }
 
 export async function testChannelConnection(
   creds: ChannelCredentials & { business_id?: string }
 ): Promise<TestConnectionResult> {
+  if (!creds.channel || !ENABLED_CHANNELS.includes(creds.channel)) {
+    return {
+      ok: false,
+      connected: false,
+      message: `Channel "${creds.channel || ''}" is not supported`
+    };
+  }
+  // Client boundary: never hit the network without a workspace context.
+  // Prevents accidental unauthenticated probes and keeps unit tests offline-safe.
+  if (!creds.business_id) {
+    return missingBusinessIdResult();
+  }
   return postJson<TestConnectionResult>('/api/integrations/test', {
     ...creds,
     business_id: creds.business_id
@@ -111,12 +139,31 @@ export async function testChannelConnection(
 export async function syncChannelOrders(
   creds: ChannelCredentials & { business_id?: string; created_after?: string; limit?: number }
 ): Promise<SyncOrdersResult> {
+  if (!creds.channel || !ENABLED_CHANNELS.includes(creds.channel)) {
+    return {
+      ok: false,
+      count: 0,
+      orders: [],
+      message: `Channel "${creds.channel || ''}" is not supported`
+    };
+  }
+  if (!creds.business_id) {
+    return {
+      ok: false,
+      count: 0,
+      orders: [],
+      message: 'business_id required — connect from an active workspace'
+    };
+  }
   return postJson<SyncOrdersResult>('/api/integrations/sync', creds);
 }
 
 export async function saveChannelCredentialsSecure(
   creds: ChannelCredentials & { business_id: string }
 ): Promise<{ ok: boolean; integration?: any; error?: string }> {
+  if (!creds.business_id) {
+    return { ok: false, error: 'business_id required' };
+  }
   if (!isSupabaseConfigured) {
     try {
       sessionStorage.setItem(
@@ -166,7 +213,7 @@ export async function disconnectChannelCredentials(
   }
 }
 
-/** @deprecated */
+/** @deprecated Do not store secrets in localStorage. */
 export function saveChannelCredentials(_integrationId: string, _creds: ChannelCredentials): void {
   if (typeof console !== 'undefined') {
     console.warn(
@@ -176,6 +223,7 @@ export function saveChannelCredentials(_integrationId: string, _creds: ChannelCr
 }
 
 export function loadChannelCredentials(_integrationId: string): ChannelCredentials | null {
+  // Secrets are never readable from the client in production.
   return null;
 }
 
@@ -193,6 +241,7 @@ export function clearChannelCredentials(integrationId: string): void {
   }
 }
 
+/** One-time purge of legacy plaintext credential localStorage */
 export function purgeLegacyCredentialStorage(): void {
   try {
     localStorage.removeItem('orderflow_channel_creds_v1');
