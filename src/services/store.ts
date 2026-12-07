@@ -172,18 +172,17 @@ function ensureIntegrations(state: AppState): AppState {
     for (const def of DEFAULT_INTEGRATIONS) {
       if (!channels.has(def.channel)) {
         integrations = [...integrations, { ...def, id: `${def.id}_${bid}`, business_id: bid }];
-      }\n    }
+      }
+    }
   }
   integrations = integrations.map((i) => ({ ...i, business_id: i.business_id || bid }));
   return { ...state, integrations };
 }
 
 function loadInitialState(): AppState {
-  // Cloud mode starts without demo collections; hydrateCloud fills after auth.
+  // Cloud mode starts empty-ish; hydrateCloud fills collections after auth.
   if (isSupabaseConfigured) {
-    return ensureProducts(
-      ensureIntegrations({ ...DEFAULT_STATE, products: [], orders: [], customers: [], expenses: [] })
-    );
+    return ensureProducts(ensureIntegrations({ ...DEFAULT_STATE, products: [], orders: [], customers: [], expenses: [] }));
   }
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
@@ -209,7 +208,8 @@ const listeners = new Set<() => void>();
 
 function saveState(state: AppState) {
   currentState = ensureProducts(ensureIntegrations(state));
-  // Cloud mode: do not persist business collections to localStorage (Supabase is source of truth).
+  // Cloud mode: do not persist business collections to localStorage (source of truth is Supabase).
+  // Demo/offline mode: persist for local preview only.
   try {
     if (!isSupabaseConfigured) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(currentState));
@@ -538,41 +538,41 @@ export const OrderFlowStore = {
   updateOrderStatus(orderId: string, status: string, note?: string) {
     const order = currentState.orders.find((o: any) => o.id === orderId);
     if (!order) return { success: false, error: 'Order not found.' };
-    const prevStatus = order.status;
-    const allowed = ALLOWED_ORDER_TRANSITIONS[prevStatus] || [];
-    if (prevStatus !== status && !allowed.includes(status)) {
-      return { success: false, error: `Invalid status transition: ${prevStatus} → ${status}` };
+    const prev = String(order.status || 'pending');
+    const allowed = ALLOWED_ORDER_TRANSITIONS[prev] || [];
+    if (status !== prev && !allowed.includes(status)) {
+      return { success: false, error: `Cannot transition from ${prev} to ${status}.` };
     }
     const now = new Date().toISOString();
     let products = currentState.products;
     let stockMovements = currentState.stockMovements;
-    let stock_restored = order.stock_restored;
-    if ((status === 'cancelled' || status === 'returned') && order.stock_deducted && !order.stock_restored) {
-      const newMovements: any[] = [];
+    if (status === 'cancelled' && order.stock_deducted && !order.stock_restored) {
+      const restored: any[] = [];
       products = products.map((p: any) => {
-        const lineItems = (order.items || []).filter((it: any) => it.product_id === p.id);
-        if (!lineItems.length) return p;
-        const restoreQty = lineItems.reduce((s: number, it: any) => s + (Number(it.quantity) || 0), 0);
+        const lineQty = (order.items || [])
+          .filter((it: any) => it.product_id === p.id)
+          .reduce((s: number, it: any) => s + (Number(it.quantity) || 0), 0);
+        if (!lineQty) return p;
         const before = Number(p.stock) || 0;
-        const after = before + restoreQty;
-        newMovements.push({
+        const after = before + lineQty;
+        restored.push({
           id: uid('mov'),
-          business_id: order.business_id,
+          business_id: p.business_id || currentState.activeBusinessId,
           product_id: p.id,
           product_title: p.title || p.name,
-          quantity_change: restoreQty,
+          quantity_change: lineQty,
           stock_before: before,
           stock_after: after,
-          reason: status === 'returned' ? 'order_return_restore' : 'order_cancel_restore',
-          note: `Order ${order.order_number}`,
+          reason: 'order_cancel_restore',
+          note: `Restore for cancelled order ${order.order_number || orderId}`,
           order_id: orderId,
           actor_name: currentState.currentUser?.full_name || 'System',
           created_at: now
         });
         return { ...p, stock: after, updated_at: now };
       });
-      stockMovements = [...newMovements, ...stockMovements];
-      stock_restored = true;
+      stockMovements = [...restored, ...stockMovements];
+      order.stock_restored = true;
     }
     const timeline = [
       ...(order.timeline || []),
@@ -589,9 +589,7 @@ export const OrderFlowStore = {
       products,
       stockMovements,
       orders: currentState.orders.map((o: any) =>
-        o.id === orderId
-          ? { ...o, status, stock_restored, timeline, updated_at: now }
-          : o
+        o.id === orderId ? { ...o, status, timeline, stock_restored: order.stock_restored, updated_at: now } : o
       )
     });
     return { success: true };
@@ -635,21 +633,21 @@ export const OrderFlowStore = {
     saveState({ ...currentState, expenses: currentState.expenses.filter((e: any) => e.id !== id) });
   },
 
-  updateWhiteLabel(updates: Partial<WhiteLabelConfig>) {
-    saveState({ ...currentState, whiteLabel: { ...currentState.whiteLabel, ...updates } });
-  },
-
-  markNotificationAsRead(id: string) {
+  addCourier(c: any) {
     saveState({
       ...currentState,
-      notifications: currentState.notifications.map((n) => (n.id === id ? { ...n, is_read: true } : n))
+      couriers: [{ ...c, id: uid('cour'), business_id: currentState.activeBusinessId }, ...currentState.couriers]
     });
   },
 
-  markAllNotificationsAsRead() {
+  createShipment(s: any) {
+    saveState({ ...currentState, shipments: [{ ...s, id: uid('ship'), business_id: currentState.activeBusinessId }, ...currentState.shipments] });
+  },
+
+  updateShipmentStatus(id: string, status: string) {
     saveState({
       ...currentState,
-      notifications: currentState.notifications.map((n) => ({ ...n, is_read: true }))
+      shipments: currentState.shipments.map((s: any) => (s.id === id ? { ...s, status } : s))
     });
   },
 
@@ -662,47 +660,27 @@ export const OrderFlowStore = {
     });
   },
 
-  syncChannelOrders(id: string, count?: number) {
-    const n = typeof count === 'number' ? count : 0;
+  syncChannelOrders(id: string) {
     saveState({
       ...currentState,
       integrations: currentState.integrations.map((i) =>
-        i.id === id
-          ? {
-              ...i,
-              orders_synced_count: (Number(i.orders_synced_count) || 0) + n,
-              last_sync_at: new Date().toISOString()
-            }
-          : i
+        i.id === id ? { ...i, orders_synced_count: (i.orders_synced_count || 0) + 1, last_sync_at: new Date().toISOString() } : i
       )
     });
-    return n;
+    return 1;
   },
 
-  updateCourierConfig(id: string, updates: any) {
-    saveState({
-      ...currentState,
-      couriers: currentState.couriers.map((c: any) => (c.id === id ? { ...c, ...updates } : c))
-    });
-  },
-
-  createShipment(data: any) {
-    const s = { ...data, id: uid('ship'), business_id: currentState.activeBusinessId, created_at: new Date().toISOString() };
-    saveState({ ...currentState, shipments: [s, ...currentState.shipments] });
-    return s;
-  },
-
-  updateShipmentStatus(id: string, status: string) {
-    saveState({
-      ...currentState,
-      shipments: currentState.shipments.map((s: any) => (s.id === id ? { ...s, status } : s))
-    });
+  updateWhiteLabel(updates: Partial<WhiteLabelConfig>) {
+    saveState({ ...currentState, whiteLabel: { ...currentState.whiteLabel, ...updates } });
   },
 
   resetToDemoData() {
-    currentState = ensureProducts(ensureIntegrations(DEFAULT_STATE));
+    currentState = ensureProducts(ensureIntegrations({ ...DEFAULT_STATE }));
+    // Only persist demo data when not in cloud mode.
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(currentState));
+      if (!isSupabaseConfigured) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(currentState));
+      }
     } catch {
       /* ignore */
     }
@@ -711,24 +689,26 @@ export const OrderFlowStore = {
 };
 
 export function useOrderFlowStore() {
-  const [state, setState] = useState(OrderFlowStore.getState());
-  useEffect(() => OrderFlowStore.subscribe(() => setState(OrderFlowStore.getState())), []);
+  const [, setTick] = useState(0);
+  useEffect(() => OrderFlowStore.subscribe(() => setTick((t) => t + 1)), []);
+  const s = OrderFlowStore.getState();
+  const bid = s.activeBusinessId;
   return {
-    state,
-    currentUser: state.currentUser,
-    activeWorkspace: state.workspaces.find((w) => w.id === state.activeBusinessId) || state.workspaces[0],
-    workspaces: state.workspaces,
-    members: state.members,
-    products: state.products.filter((p: any) => p.business_id === state.activeBusinessId),
-    orders: state.orders.filter((o: any) => o.business_id === state.activeBusinessId),
-    customers: state.customers.filter((c: any) => c.business_id === state.activeBusinessId),
-    couriers: state.couriers,
-    shipments: state.shipments.filter((s: any) => !s.business_id || s.business_id === state.activeBusinessId),
-    expenses: state.expenses.filter((e: any) => e.business_id === state.activeBusinessId),
-    notifications: state.notifications,
-    stockMovements: state.stockMovements.filter((m: any) => m.business_id === state.activeBusinessId),
-    whiteLabel: state.whiteLabel,
-    integrations: state.integrations.filter((i) => i.business_id === state.activeBusinessId),
+    state: s,
+    currentUser: s.currentUser,
+    activeWorkspace: s.workspaces.find((w) => w.id === bid) || s.workspaces[0] || defaultWorkspace,
+    workspaces: s.workspaces,
+    members: s.members.filter((m: any) => !m.business_id || m.business_id === bid),
+    products: s.products.filter((p: any) => !p.business_id || p.business_id === bid),
+    orders: s.orders.filter((o: any) => !o.business_id || o.business_id === bid),
+    customers: s.customers.filter((c: any) => !c.business_id || c.business_id === bid),
+    couriers: s.couriers.filter((c: any) => !c.business_id || c.business_id === bid),
+    shipments: s.shipments.filter((x: any) => !x.business_id || x.business_id === bid),
+    expenses: s.expenses.filter((e: any) => !e.business_id || e.business_id === bid),
+    notifications: s.notifications.filter((n: any) => !n.business_id || n.business_id === bid),
+    stockMovements: s.stockMovements.filter((m: any) => !m.business_id || m.business_id === bid),
+    whiteLabel: s.whiteLabel,
+    integrations: s.integrations.filter((i) => !i.business_id || i.business_id === bid),
     actions: OrderFlowStore
   };
 }
