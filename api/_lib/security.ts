@@ -9,7 +9,14 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
   .map((s) => s.trim())
   .filter(Boolean);
 
-export function applyCors(req: VercelRequest, res: { setHeader: Function; status: Function; end: Function; json: Function }) {
+type CorsResponse = {
+  setHeader: (name: string, value: string) => void;
+  status: (code: number) => CorsResponse;
+  end: () => void;
+  json: (body: unknown) => void;
+};
+
+export function applyCors(req: VercelRequest, res: CorsResponse) {
   const origin = String(req.headers.origin || '');
   if (ALLOWED_ORIGINS.length === 0) {
     if (process.env.NODE_ENV !== 'production' && origin) {
