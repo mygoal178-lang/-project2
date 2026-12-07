@@ -1,7 +1,7 @@
 /**
  * Secure integration credential vault API.
  * - Requires valid Supabase JWT
- * - Verifies business membership
+ * - Requires manager+ role on the business (not staff)
  * - Encrypts secrets with CREDENTIALS_ENCRYPTION_KEY (server-only)
  * - Never returns decrypted credentials to the client
  */
@@ -10,9 +10,9 @@ import { createClient } from '@supabase/supabase-js';
 import {
   applyCors,
   requireUser,
-  requireBusinessMember,
   assertSafeHttpsUrl
 } from '../_lib/security';
+import { requireIntegrationManager } from '../_lib/rbacServer';
 import { checkRateLimit, applyRateLimitHeaders, clientIpFromRequest } from '../_lib/rateLimit';
 import { encryptCredentials, maskSecret, isVaultConfigured } from '../_lib/credentials';
 
@@ -74,7 +74,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!body.business_id) return res.status(400).json({ ok: false, error: 'business_id required' });
     if (!body.channel) return res.status(400).json({ ok: false, error: 'channel required' });
 
-    await requireBusinessMember(accessToken, body.business_id);
+    await requireIntegrationManager(accessToken, body.business_id);
 
     const channel = String(body.channel).toLowerCase();
     if (!ENABLED.includes(channel)) {
