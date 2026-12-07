@@ -3,6 +3,7 @@
  */
 import { useState, useEffect } from 'react';
 import type { UserProfile, BusinessWorkspace, WhiteLabelConfig, AppNotification, ECommerceIntegration } from '../types';
+import { isSupabaseConfigured } from '../lib/supabase';
 
 const STORAGE_KEY = 'orderflow_global_state_v3';
 
@@ -179,6 +180,10 @@ function ensureIntegrations(state: AppState): AppState {
 }
 
 function loadInitialState(): AppState {
+  // Cloud mode starts empty-ish; hydrateCloud fills collections after auth.
+  if (isSupabaseConfigured) {
+    return ensureProducts(ensureIntegrations({ ...DEFAULT_STATE, products: [], orders: [], customers: [], expenses: [] }));
+  }
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
@@ -192,7 +197,9 @@ function loadInitialState(): AppState {
       };
       return ensureProducts(ensureIntegrations(merged));
     }
-  } catch {}
+  } catch {
+    /* ignore */
+  }
   return ensureProducts(ensureIntegrations(DEFAULT_STATE));
 }
 
@@ -201,9 +208,15 @@ const listeners = new Set<() => void>();
 
 function saveState(state: AppState) {
   currentState = ensureProducts(ensureIntegrations(state));
+  // Cloud mode: do not persist business collections to localStorage (source of truth is Supabase).
+  // Demo/offline mode: persist for local preview only.
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(currentState));
-  } catch {}
+    if (!isSupabaseConfigured) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(currentState));
+    }
+  } catch {
+    /* quota / private mode */
+  }
   listeners.forEach((fn) => fn());
 }
 
@@ -272,8 +285,12 @@ export const OrderFlowStore = {
     };
     currentState = next;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(currentState));
-    } catch {}
+      if (!isSupabaseConfigured) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(currentState));
+      }
+    } catch {
+      /* ignore */
+    }
     listeners.forEach((fn) => fn());
   },
 
@@ -521,56 +538,61 @@ export const OrderFlowStore = {
   updateOrderStatus(orderId: string, status: string, note?: string) {
     const order = currentState.orders.find((o: any) => o.id === orderId);
     if (!order) return { success: false, error: 'Order not found.' };
-    const prevStatus = order.status;
-    const allowed = ALLOWED_ORDER_TRANSITIONS[prevStatus] || [];
-    if (prevStatus !== status && !allowed.includes(status)) {
-      return { success: false, error: `Invalid status transition: ${prevStatus} → ${status}` };
+    const prev = String(order.status || 'pending');
+    const allowed = ALLOWED_ORDER_TRANSITIONS[prev] || [];
+    if (status !== prev && !allowed.includes(status)) {
+      return { success: false, error: `Cannot transition from ${prev} to ${status}.` };
     }
     const now = new Date().toISOString();
     let products = currentState.products;
     let stockMovements = currentState.stockMovements;
-    if ((status === 'cancelled' || status === 'returned') && order.stock_deducted && !order.stock_restored) {
-      const newMovements: any[] = [];
+    if (status === 'cancelled' && order.stock_deducted && !order.stock_restored) {
+      const restored: any[] = [];
       products = products.map((p: any) => {
-        const line = (order.items || []).find((it: any) => it.product_id === p.id);
-        if (!line) return p;
-        const qty = Number(line.quantity) || 0;
+        const lineQty = (order.items || [])
+          .filter((it: any) => it.product_id === p.id)
+          .reduce((s: number, it: any) => s + (Number(it.quantity) || 0), 0);
+        if (!lineQty) return p;
         const before = Number(p.stock) || 0;
-        const after = before + qty;
-        newMovements.push({
+        const after = before + lineQty;
+        restored.push({
           id: uid('mov'),
-          business_id: order.business_id,
+          business_id: p.business_id || currentState.activeBusinessId,
           product_id: p.id,
           product_title: p.title || p.name,
-          quantity_change: qty,
+          quantity_change: lineQty,
           stock_before: before,
           stock_after: after,
-          reason: status === 'returned' ? 'return_restore' : 'cancellation_restore',
-          note: `Order ${order.order_number}`,
+          reason: 'order_cancel_restore',
+          note: `Restore for cancelled order ${order.order_number || orderId}`,
           order_id: orderId,
+          actor_name: currentState.currentUser?.full_name || 'System',
           created_at: now
         });
         return { ...p, stock: after, updated_at: now };
       });
-      stockMovements = [...newMovements, ...stockMovements];
+      stockMovements = [...restored, ...stockMovements];
       order.stock_restored = true;
     }
-    const updated = {
-      ...order,
-      status,
-      updated_at: now,
-      timeline: [
-        ...(order.timeline || []),
-        { id: uid('tl'), timestamp: now, status, note: note || `Status → ${status}`, actor_name: currentState.currentUser?.full_name || 'System' }
-      ]
-    };
+    const timeline = [
+      ...(order.timeline || []),
+      {
+        id: uid('tl'),
+        timestamp: now,
+        status,
+        note: note || `Status → ${status}`,
+        actor_name: currentState.currentUser?.full_name || 'System'
+      }
+    ];
     saveState({
       ...currentState,
-      orders: currentState.orders.map((o: any) => (o.id === orderId ? updated : o)),
       products,
-      stockMovements
+      stockMovements,
+      orders: currentState.orders.map((o: any) =>
+        o.id === orderId ? { ...o, status, timeline, stock_restored: order.stock_restored, updated_at: now } : o
+      )
     });
-    return { success: true, order: updated };
+    return { success: true };
   },
 
   deleteOrder(id: string) {
@@ -578,7 +600,7 @@ export const OrderFlowStore = {
   },
 
   addCustomer(c: any) {
-    const nc = { ...c, id: uid('cust'), business_id: currentState.activeBusinessId, created_at: new Date().toISOString() };
+    const nc = { ...c, id: uid('cust'), business_id: currentState.activeBusinessId };
     saveState({ ...currentState, customers: [nc, ...currentState.customers] });
     return nc;
   },
@@ -595,7 +617,7 @@ export const OrderFlowStore = {
   },
 
   addExpense(e: any) {
-    const ne = { ...e, id: uid('exp'), business_id: currentState.activeBusinessId, created_at: new Date().toISOString() };
+    const ne = { ...e, id: uid('exp'), business_id: currentState.activeBusinessId };
     saveState({ ...currentState, expenses: [ne, ...currentState.expenses] });
     return ne;
   },
@@ -679,9 +701,14 @@ export const OrderFlowStore = {
 
   resetToDemoData() {
     currentState = ensureProducts(ensureIntegrations({ ...DEFAULT_STATE }));
+    // Only persist demo data when not in cloud mode.
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(currentState));
-    } catch {}
+      if (!isSupabaseConfigured) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(currentState));
+      }
+    } catch {
+      /* ignore */
+    }
     listeners.forEach((fn) => fn());
   }
 };

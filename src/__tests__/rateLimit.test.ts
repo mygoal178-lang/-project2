@@ -28,9 +28,13 @@ describe('rateLimit module', () => {
 
   it('fails closed in production without Redis', async () => {
     process.env.NODE_ENV = 'production';
-    const isProd = process.env.NODE_ENV === 'production';
-    const redisOk = Boolean(process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN);
-    expect(isProd && !redisOk).toBe(true);
+    delete process.env.UPSTASH_REDIS_REST_URL;
+    delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    const { checkRateLimit } = await import('../../api/_lib/rateLimit');
+    const key = `prod-deny-${Date.now()}-${Math.random()}`;
+    const result = await checkRateLimit(key, 5, 60_000);
+    expect(result.allowed).toBe(false);
+    expect(result.backend).toBe('denied');
   });
 
   it('clientIpFromRequest prefers platform headers', async () => {

@@ -202,7 +202,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
       case 'woocommerce':
         return 'WooCommerce REST — live test & order sync.';
       case 'amazon':
-        return 'Amazon SP-API — LWA + AWS SigV4 order sync.';
+        return 'Amazon — LWA test; order sync requires AWS IAM keys (SP-API SigV4).';
       case 'ebay':
         return 'eBay Sell Fulfillment API — OAuth user token.';
       case 'etsy':

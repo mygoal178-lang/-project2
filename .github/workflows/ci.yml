@@ -2,14 +2,14 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, 'repair/**']
   pull_request:
     branches: [main, master]
 
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     steps:
       - name: Checkout
@@ -18,19 +18,20 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
 
-      # Do not use --frozen-lockfile until bun.lock is fully regenerated
-      # and committed after package.json dependency changes (vitest, etc.).
       - name: Install dependencies
         run: bun install
 
-      - name: Typecheck / lint
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Lint
         run: bun run lint
 
       - name: Unit tests
@@ -39,5 +40,15 @@ jobs:
       - name: Production build
         run: bun run build
         env:
+          VITE_SUPABASE_URL: ''
+          VITE_SUPABASE_ANON_KEY: ''
+
+      - name: Install Playwright Chromium
+        run: bunx playwright install chromium --with-deps
+
+      - name: E2E smoke (demo mode, no Supabase)
+        run: bun run test:e2e
+        env:
+          CI: true
           VITE_SUPABASE_URL: ''
           VITE_SUPABASE_ANON_KEY: ''
