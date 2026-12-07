@@ -1,6 +1,13 @@
 /**
  * Multi-tenant / RLS contract tests (offline).
- * Live RLS verification requires a real Supabase project — see docs/TESTING_REPORT.md.
+ * Documents server-side expectations. Live RLS verification requires a real Supabase project.
+ *
+ * Live procedure (operator):
+ * 1. Create users A and B in Supabase Auth.
+ * 2. As A, create workspace via create_workspace_with_owner.
+ * 3. As B, confirm SELECT on A's products/orders returns empty.
+ * 4. As A staff member, confirm role self-promotion UPDATE fails.
+ * 5. As sole owner, confirm DELETE of last owner membership fails.
  */
 import { describe, it, expect } from 'vitest';
 import { can, canAccessTab } from '../services/rbac';
