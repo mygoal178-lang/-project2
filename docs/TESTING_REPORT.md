@@ -1,34 +1,23 @@
 # Testing Report
 
-## Commands
+## Automated (CI)
 
 ```bash
 bun install
+bun run typecheck
 bun run lint
 bun run test
 bun run build
-bun run test:e2e:install
 bun run test:e2e
 ```
 
-## Unit suites
+## Live Supabase RLS (operator — not CI)
 
-- orderMath, storeInventory, securityRbac, multiTenantSecurity, rateLimit
+1. Create users A and B.
+2. As A, create workspace and product/order.
+3. As B, confirm no access to A's data.
+4. Invite B as staff; confirm no integration management and no self-promotion.
+5. Confirm last-owner protection.
+6. Integration APIs: no JWT → 401; staff → 403.
 
-## E2E
-
-- `e2e/smoke.spec.ts`
-- `e2e/workflows.spec.ts` (auth tests skip without `E2E_USER_EMAIL` / `E2E_USER_PASSWORD`)
-
-## NOT VERIFIED without credentials
-
-- Live two-user RLS
-- Authenticated Playwright order/inventory flows
-- Upstash multi-instance rate limit under load
-- Live Shopify/Woo sync
-
-## Verified locally (this pass)
-
-- TypeScript: pass
-- Unit tests: 17 passed
-- Production build: pass
+Never paste service-role keys into chat.
