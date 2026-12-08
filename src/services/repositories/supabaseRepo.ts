@@ -56,9 +56,11 @@ function sanitizeProductUpdates(updates: Record<string, unknown>): Record<string
   if (updates.selling_price !== undefined || updates.price !== undefined) {
     out.selling_price = Number(updates.selling_price ?? updates.price ?? 0) || 0;
   }
-  if (updates.stock !== undefined) out.stock = Math.max(0, Math.floor(Number(updates.stock) || 0));
+  if (updates.stock !== undefined) {
+    out.stock = Math.max(0, Math.floor(Number(updates.stock) || 0));
+  }
   if (updates.min_stock_alert !== undefined) {
-    out.min_stock_alert = Math.max(0, Math.floor(Number(updates.min_stock_alert) || 0));
+    out.min_stock_alert = Math.max(0, Math.floor(Number(updates.min_stock_alert) || 5));
   }
   if (updates.status !== undefined) out.status = updates.status;
   if (updates.image_url !== undefined || updates.imageUrl !== undefined) {
@@ -128,11 +130,49 @@ const supabaseRepo = {
     return Boolean(isSupabaseConfigured && supabase);
   },
 
+  async getProfile(userId: string): Promise<RepoResult<any>> {
+    try {
+      const { data, error } = await client().from('profiles').select('*').eq('id', userId).maybeSingle();
+      if (error) return { success: false, error: error.message };
+      return { success: true, data };
+    } catch (e: any) {
+      return { success: false, error: e?.message || 'profile_failed' };
+    }
+  },
+
+  async upsertProfile(profile: {
+    id: string;
+    email: string;
+    full_name: string;
+    avatar_url?: string;
+  }): Promise<RepoResult<any>> {
+    try {
+      const { data, error } = await client()
+        .from('profiles')
+        .upsert(
+          {
+            id: profile.id,
+            email: profile.email,
+            full_name: profile.full_name,
+            avatar_url: profile.avatar_url ?? null,
+            updated_at: new Date().toISOString()
+          },
+          { onConflict: 'id' }
+        )
+        .select()
+        .single();
+      if (error) return { success: false, error: error.message };
+      return { success: true, data };
+    } catch (e: any) {
+      return { success: false, error: e?.message || 'upsert_profile_failed' };
+    }
+  },
+
   async listMyMemberships(): Promise<RepoResult<any[]>> {
     try {
       const { data, error } = await client()
         .from('business_members')
-        .select('*, businesses(*)')
+        .select('id, business_id, role, status, created_at, businesses:business_id(*)')
         .eq('status', 'active');
       if (error) return { success: false, error: error.message };
       return { success: true, data: data || [] };
@@ -141,45 +181,68 @@ const supabaseRepo = {
     }
   },
 
-  async createWorkspace(input: {
+  async createWorkspace(payload: {
     name: string;
     slug?: string;
-    category?: string;
     country?: string;
-    country_code?: string;
     currency?: string;
+    currency_symbol?: string;
     timezone?: string;
-    language?: string;
-  }): Promise<RepoResult<any>> {
+    email?: string;
+    phone?: string;
+    address?: string;
+    city?: string;
+    category?: string;
+    owner_name?: string;
+  }): Promise<RepoResult<{ business: any; membership: any }>> {
     try {
       const rpc = await createWorkspaceWithOwnerRpc({
-        name: input.name,
-        slug: input.slug,
-        category: input.category,
-        country: input.country,
-        country_code: input.country_code,
-        currency: input.currency,
-        timezone: input.timezone,
-        language: input.language
+        name: payload.name,
+        slug: payload.slug,
+        country: payload.country,
+        currency: payload.currency,
+        currency_symbol: payload.currency_symbol,
+        timezone: payload.timezone,
+        email: payload.email,
+        phone: payload.phone,
+        address: payload.address,
+        city: payload.city,
+        category: payload.category,
+        owner_name: payload.owner_name
       });
-      if (!rpc?.business_id) {
-        return { success: false, error: 'Workspace RPC did not return business_id' };
+      if (!rpc.success) {
+        return { success: false, error: rpc.error };
       }
-      const { data: business } = await client()
+
+      const businessId = rpc.business_id;
+      const { data: business, error: bErr } = await client()
         .from('businesses')
         .select('*')
-        .eq('id', rpc.business_id)
+        .eq('id', businessId)
         .maybeSingle();
+
+      if (bErr || !business) {
+        return {
+          success: true,
+          data: {
+            business: { id: businessId, slug: rpc.slug, name: payload.name },
+            membership: { business_id: businessId, role: 'owner', status: 'active' }
+          }
+        };
+      }
+
       const { data: membership } = await client()
         .from('business_members')
         .select('*')
-        .eq('business_id', rpc.business_id)
+        .eq('business_id', businessId)
+        .eq('status', 'active')
         .maybeSingle();
+
       return {
         success: true,
         data: {
           business,
-          membership: membership || { business_id: rpc.business_id, role: 'owner', status: 'active' }
+          membership: membership || { business_id: businessId, role: 'owner', status: 'active' }
         }
       };
     } catch (e: any) {
@@ -215,7 +278,11 @@ const supabaseRepo = {
     }
   },
 
-  async updateProduct(id: string, businessId: string, updates: Record<string, unknown>): Promise<RepoResult<any>> {
+  async updateProduct(
+    id: string,
+    businessId: string,
+    updates: Record<string, unknown>
+  ): Promise<RepoResult<any>> {
     try {
       const clean = sanitizeProductUpdates(updates);
       const { data, error } = await client()
@@ -234,7 +301,11 @@ const supabaseRepo = {
 
   async deleteProduct(id: string, businessId: string): Promise<RepoResult<true>> {
     try {
-      const { error } = await client().from('products').delete().eq('id', id).eq('business_id', businessId);
+      const { error } = await client()
+        .from('products')
+        .delete()
+        .eq('id', id)
+        .eq('business_id', businessId);
       if (error) return { success: false, error: error.message };
       return { success: true, data: true };
     } catch (e: any) {
@@ -309,9 +380,26 @@ const supabaseRepo = {
     }
   },
 
+  async restoreOrderStock(orderId: string, businessId: string): Promise<RepoResult<any>> {
+    try {
+      const { data, error } = await client().rpc('restore_order_stock', {
+        p_order_id: orderId,
+        p_business_id: businessId
+      });
+      if (error) return { success: false, error: error.message };
+      return { success: true, data };
+    } catch (e: any) {
+      return { success: false, error: e?.message || 'restore_order_stock_failed' };
+    }
+  },
+
   async deleteOrder(orderId: string, businessId: string): Promise<RepoResult<true>> {
     try {
-      const { error } = await client().from('orders').delete().eq('id', orderId).eq('business_id', businessId);
+      const { error } = await client()
+        .from('orders')
+        .delete()
+        .eq('id', orderId)
+        .eq('business_id', businessId);
       if (error) return { success: false, error: error.message };
       return { success: true, data: true };
     } catch (e: any) {
@@ -344,7 +432,11 @@ const supabaseRepo = {
     }
   },
 
-  async updateCustomer(id: string, businessId: string, updates: Record<string, unknown>): Promise<RepoResult<any>> {
+  async updateCustomer(
+    id: string,
+    businessId: string,
+    updates: Record<string, unknown>
+  ): Promise<RepoResult<any>> {
     try {
       const clean = sanitizeCustomerUpdates(updates);
       const { data, error } = await client()
@@ -363,7 +455,11 @@ const supabaseRepo = {
 
   async deleteCustomer(id: string, businessId: string): Promise<RepoResult<true>> {
     try {
-      const { error } = await client().from('customers').delete().eq('id', id).eq('business_id', businessId);
+      const { error } = await client()
+        .from('customers')
+        .delete()
+        .eq('id', id)
+        .eq('business_id', businessId);
       if (error) return { success: false, error: error.message };
       return { success: true, data: true };
     } catch (e: any) {
@@ -396,7 +492,11 @@ const supabaseRepo = {
     }
   },
 
-  async updateExpense(id: string, businessId: string, updates: Record<string, unknown>): Promise<RepoResult<any>> {
+  async updateExpense(
+    id: string,
+    businessId: string,
+    updates: Record<string, unknown>
+  ): Promise<RepoResult<any>> {
     try {
       const { data, error } = await client()
         .from('expenses')
@@ -414,7 +514,11 @@ const supabaseRepo = {
 
   async deleteExpense(id: string, businessId: string): Promise<RepoResult<true>> {
     try {
-      const { error } = await client().from('expenses').delete().eq('id', id).eq('business_id', businessId);
+      const { error } = await client()
+        .from('expenses')
+        .delete()
+        .eq('id', id)
+        .eq('business_id', businessId);
       if (error) return { success: false, error: error.message };
       return { success: true, data: true };
     } catch (e: any) {
@@ -426,7 +530,9 @@ const supabaseRepo = {
     try {
       const { data, error } = await client()
         .from('ecommerce_integrations')
-        .select('id, business_id, channel, name, store_url, is_connected, orders_synced_count, last_sync_at, auto_sync')
+        .select(
+          'id, business_id, channel, name, store_url, is_connected, orders_synced_count, last_sync_at, auto_sync'
+        )
         .eq('business_id', businessId);
       if (error) return { success: false, error: error.message };
       return { success: true, data: data || [] };
